@@ -30,6 +30,9 @@ button:focus-visible, select:focus-visible, label:focus-within { outline: 2px so
 .title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .title b { font-size: 16px; letter-spacing: .01em; }
 .title span { font-family: var(--mono); font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.mode { border: 0; background: transparent; border-radius: 9px; padding: 8px 6px; font-size: 14px; color: var(--mute); cursor: pointer; }
+.mode[aria-pressed="true"] { background: var(--fg); color: var(--bg); font-weight: 600; }
 .chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .chip { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .chip small { font-size: 11px; color: var(--mute); letter-spacing: .04em; }
@@ -98,9 +101,10 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
 <div class="app">
   <header class="top">
     <div class="title"><b>Riser 모바일 측정</b><span id="speed">카메라 대기</span></div>
+    <div class="modes"><button class="mode" id="mFront" aria-pressed="true">① 아래서 정면 · 단높이</button><button class="mode" id="mTop" aria-pressed="false">② 위에서 · 디딤폭</button></div>
     <div class="chips">
       <div class="chip" id="cLines"><small>앞 모서리</small><strong>—</strong></div>
-      <div class="chip" id="cFloor"><small>바닥 선</small><strong>—</strong></div>
+      <div class="chip" id="cFloor"><small id="cFloorLbl">바닥 선</small><strong>—</strong></div>
       <div class="chip" id="cTilt"><small>기울기</small><strong>—</strong></div>
     </div>
     <div class="msg" id="msg">아래에서 계단 정면을 비추세요. 맨 아래 바닥 선까지 화면 안에.</div>
@@ -115,7 +119,7 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
       <b>카메라를 켜는 중</b>
       <span id="emptyText">카메라 권한을 허용해 주세요.</span>
     </div>
-    <div class="legend" id="legend" hidden><span><i style="background:var(--nose)"></i>앞 모서리</span><span><i style="background:var(--base)"></i>챌판 아래 경계</span></div>
+    <div class="legend" id="legend" hidden><span><i style="background:var(--nose)"></i>앞 모서리</span><span id="lgBase"><i style="background:var(--base)"></i>챌판 아래 경계</span></div>
   </main>
 
   <footer class="bar">
@@ -128,8 +132,8 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
     <button class="shutter" id="shutter" aria-label="찍어서 판정" disabled><span></span></button>
     <div class="side r">
       <select class="pill" id="res" aria-label="판정 해상도">
-        <option value="1500" selected>판정: 1500px (PC 실험과 같게)</option>
-        <option value="0">판정: 원본 크기</option>
+        <option value="1500" selected>판정 1500px</option>
+        <option value="0">판정 원본</option>
       </select>
       <span id="camInfo"></span>
     </div>
@@ -138,7 +142,7 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
 
 <section class="sheet" id="sheet" hidden>
   <div class="sheet-in">
-    <div class="sheet-head"><h2>단높이 판정</h2><button class="pill" id="back">다시 찍기</button></div>
+    <div class="sheet-head"><h2 id="sheetTitle">단높이 판정</h2><button class="pill" id="back">다시 찍기</button></div>
     <div id="sheetBody"></div>
   </div>
 </section>
@@ -419,6 +423,8 @@ const vec = x => FEATS.map(f => x[f.k]);
   const LIVE_LONG = 640;               // 실시간 미리보기는 긴 변 640px로 줄여 기본 띠(38~66%)만 측정
   const STD_RISER_MM = 160;            // % → mm 환산에 쓰는 표준 단높이 (사진만으로는 mm를 알 수 없음)
   const LIMIT_MM = 10;                 // 판정 기준 10mm
+  const STD_TREAD_MM = 295;            // 디딤폭 % → mm 환산 (10mm ≈ 3.4%)
+  let MODE = 'front';                  // front = ① 아래에서 정면(단높이), top = ② 위에서 내려다봄(디딤폭)
   const BANDS = { L: [0.29, 0.37, '왼'], C: [0.46, 0.54, '가운데'], R: [0.58, 0.66, '오'], main: [0.38, 0.66, '기본'] };
 
   // ── 측정 코드를 Web Worker로 ─────────────────────────────
@@ -437,7 +443,10 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
         const rS = r.Q.map((q, s) => q.map((v, l) => v - r.P[s][l])), rm = [];
         for (let l = 0; l < r.L; l++) rm.push(r.vis[l] === 1 && rS.filter(x => isFinite(x[l])).length >= 3 ? med(rS.map(x => x[l])) : NaN);
         const law = riserLaw(rm);
-        out.bands[k] = Object.assign(pick(r), { X: [a, b], rm, law: law ? { mad: law.mad, n: law.n } : null, rdev: rm.map((v, l) => law && isFinite(v) ? v / law.hat(l) - 1 : NaN) }); } }
+        out.bands[k] = Object.assign(pick(r), { X: [a, b], rm, law: law ? { mad: law.mad, n: law.n } : null, rdev: rm.map((v, l) => law && isFinite(v) ? v / law.hat(l) - 1 : NaN) });
+        const gaps = []; for (let i = 0; i < r.nose.length - 1; i++) gaps.push(r.nose[i] - r.nose[i + 1]);          // tread_top.js와 같은 계산
+        const tl = riserLaw(gaps), gd = combinedDeviation(r.nose);
+        Object.assign(out.bands[k], { gaps, tlaw: tl ? { mad: tl.mad, n: tl.n } : null, tdev: gaps.map((g, l) => tl ? g / tl.hat(l) - 1 : NaN), gdev: gd.e }); } }
   } catch (err) { out = { ok: false, message: '계산 오류: ' + (err && err.message || err) }; }
   out.ms = performance.now() - t0; self.postMessage({ id, out }); };`;
   const workerURL = URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }));
@@ -451,7 +460,7 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
   const unrot = (x, y, W, H, deg) => { const t = deg * Math.PI / 180, a = Math.cos(t), b = Math.sin(t), dx = x - W / 2, dy = y - H / 2;
     return [a * dx - b * dy + W / 2, b * dx + a * dy + H / 2]; };
 
-  function drawLines(ctx, r, sx, sy, lw, showStrips) {
+  function drawLines(ctx, r, sx, sy, lw, showStrips, noseOnly) {
     if (showStrips && r.strips) { ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--strip');
       const a = r.strips[0][0], b = r.strips[r.strips.length - 1][1]; ctx.fillRect(a * sx, 0, (b - a) * sx, r.H * sy); }
     if (!r.ok) return;
@@ -459,7 +468,7 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
       const p = unrot(x0, y, r.W, r.H, r.angle), q = unrot(x1, y, r.W, r.H, r.angle);
       ctx.strokeStyle = color; ctx.beginPath(); ctx.moveTo(p[0] * sx, p[1] * sy); ctx.lineTo(q[0] * sx, q[1] * sy); ctx.stroke(); };
     ctx.lineWidth = lw; ctx.lineCap = 'round';
-    for (let si = 0; si < 7; si++) for (let l = 0; l < r.L; l++) { seg(si, r.P[si][l], '#3d9bff'); seg(si, r.Q[si][l], '#2fd17f'); }
+    for (let si = 0; si < 7; si++) for (let l = 0; l < r.L; l++) { seg(si, r.P[si][l], '#3d9bff'); if (!noseOnly) seg(si, r.Q[si][l], '#2fd17f'); }
   }
 
   // ── 카메라 ─────────────────────────────────────────────
@@ -516,11 +525,13 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
   function showChecks(r) {
     const L = r.ok ? r.L : 0;
     chip($('cLines'), L >= 4 ? 'ok' : 'bad', r.ok ? `${L}개` : '4개 미만');
-    if (r.ok) { const v = r.vis[0]; chip($('cFloor'), v === -1 ? 'bad' : v === 1 ? 'ok' : 'warn', v === -1 ? '화면 밖' : v === 1 ? '화면 안' : '못 찾음'); }
+    if (MODE === 'top') chip($('cFloor'), L >= 5 ? 'ok' : L ? 'warn' : '', r.ok ? `${Math.max(0, L - 1)}칸` : '—');
+    else if (r.ok) { const v = r.vis[0]; chip($('cFloor'), v === -1 ? 'bad' : v === 1 ? 'ok' : 'warn', v === -1 ? '화면 밖' : v === 1 ? '화면 안' : '못 찾음'); }
     else chip($('cFloor'), '', '—');
     const ang = r.angle;
     if (isFinite(ang)) chip($('cTilt'), Math.abs(ang) <= 3 ? 'ok' : Math.abs(ang) <= 10 ? 'warn' : 'bad', `${ang >= 0 ? '+' : ''}${ang.toFixed(1)}°`);
     if (!r.ok) setMsg(r.message || '선을 찾지 못했습니다', true);
+    else if (MODE === 'top') setMsg('준비됨. 계단 위에서 내려다보며 앞 모서리가 화면 가운데를 가로지르게 찍으세요.');
     else if (r.vis[0] === -1) setMsg('맨 아래 바닥 선이 화면 밖입니다. 조금 뒤로 물러나세요.', true);
     else setMsg('준비됨. 셔터를 누르면 화면에 보이는 범위를 판정합니다.');
   }
@@ -528,7 +539,7 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     const ctx = ov.getContext('2d'); ctx.clearRect(0, 0, ov.width, ov.height);
     if (!lastLive || !lastLive.W) return;
     const dpr = ov.width / box.clientWidth;
-    drawLines(ctx, lastLive, ov.width / lastLive.W, ov.height / lastLive.H, 3 * dpr, true);
+    drawLines(ctx, lastLive, ov.width / lastLive.W, ov.height / lastLive.H, 3 * dpr, true, MODE === 'top');
   }
 
   // ── 찍어서 판정 ────────────────────────────────────────
@@ -566,10 +577,11 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     const W = Math.round(iw * k), H = Math.round(ih * k);
     const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d', { willReadFrequently: true });
     cx.drawImage(img, 0, 0, W, H);
-    const buf = cx.getImageData(0, 0, W, H).data.buffer, id = ++shotSeq, t0 = performance.now();
+    const buf = cx.getImageData(0, 0, W, H).data.buffer, id = ++shotSeq, t0 = performance.now(), mode = MODE;
+    $('sheetTitle').textContent = mode === 'top' ? '디딤폭 판정 (② 위에서)' : '단높이 판정 (① 정면)';
     $('sheet').hidden = false; $('sheet').scrollTop = 0;
     $('sheetBody').innerHTML = `<div class="busy"><div class="spin"></div>${W}×${H} 사진을 측정하는 중 · 띠 4개(왼·가운데·오·기본)</div>`;
-    shotW.onmessage = e => { if (e.data.id !== id) return; render(c, e.data.out, { W, H, iw, ih, src, wall: performance.now() - t0 }); };
+    shotW.onmessage = e => { if (e.data.id !== id) return; render(c, e.data.out, { W, H, iw, ih, src, mode, wall: performance.now() - t0 }); };
     shotW.postMessage({ id, mode: 'shot', W, H, rgba: buf, bands: Object.fromEntries(Object.entries(BANDS).map(([k, v]) => [k, [v[0], v[1]]])) }, [buf]);
   }
 
@@ -593,11 +605,12 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     const view = document.createElement('canvas'), maxW = 1400, s = Math.min(1, maxW / info.W);
     view.width = Math.round(info.W * s); view.height = Math.round(info.H * s); view.className = 'shot';
     const vctx = view.getContext('2d'); vctx.drawImage(canvas, 0, 0, view.width, view.height);
-    for (const k of ['L', 'C', 'R']) if (B[k]) drawLines(vctx, B[k], s, s, Math.max(3, view.width / 160), false);
+    for (const k of ['L', 'C', 'R']) if (B[k]) drawLines(vctx, B[k], s, s, Math.max(3, view.width / 160), false, info.mode === 'top');
     const al = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => B[k]).map(k => [k, B[k]])));
     if (al) { vctx.font = `600 ${Math.round(view.width / 28)}px system-ui`; vctx.textBaseline = 'middle';
       let lastY = Infinity; const r0 = view.width / 34;
-      al.ref.nose.forEach((y, i) => { const [x, yy] = unrot(al.ref.W * 0.2, y, al.ref.W, al.ref.H, al.ref.angle);
+      const marks = info.mode === 'top' ? al.ref.nose.slice(0, -1).map((y, i) => (y + al.ref.nose[i + 1]) / 2) : al.ref.nose;
+      marks.forEach((y, i) => { const [x, yy] = unrot(al.ref.W * 0.2, y, al.ref.W, al.ref.H, al.ref.angle);
         const r = Math.max(view.width / 70, Math.min(r0, (lastY - yy * s) * 0.48)); lastY = yy * s;   // 위쪽 단은 간격이 좁아 번호를 작게
         vctx.font = `600 ${Math.round(r * 1.2)}px system-ui`;
         vctx.fillStyle = 'rgba(15,20,23,.85)'; vctx.beginPath(); vctx.arc(x * s, yy * s, r, 0, 7); vctx.fill();
@@ -611,6 +624,7 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     body.append(meta);
 
     if (out.message && !out.bands) { const p = document.createElement('p'); p.textContent = out.message; body.append(p); return; }
+    if (info.mode === 'top') return renderTop(body, B, al);
 
     // 단별 표
     const cols = ['L', 'C', 'R', 'main'];
@@ -651,7 +665,48 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     v.append(vb, vs); body.append(v, tw);
     notes(body, B);
   }
-  function notes(body, B) {
+  // ② 위에서 찍은 사진: 이웃 앞 모서리 간격(디딤판 한 칸)마다 간격편차(base_fn.js combinedDeviation)
+  function renderTop(body, B, al) {
+    const cols = ['L', 'C', 'R', 'main'], flagged = [], v = document.createElement('div'); v.className = 'verdict';
+    if (!al || al.ref.L < 2) { const b = document.createElement('b'); b.textContent = '선을 찾지 못했습니다'; v.append(b); body.append(v); notes(body, B, true); return; }
+    const t = document.createElement('table'), thead = document.createElement('tr'), tw = document.createElement('div'); tw.className = 'tbl-wrap';
+    ['칸', ...cols.map(k => BANDS[k][2] + ` (${Math.round(BANDS[k][0] * 100)}~${Math.round(BANDS[k][1] * 100)}%)`)].forEach(h => { const th = document.createElement('th'); th.textContent = h; thead.append(th); });
+    t.append(thead);
+    for (let i = 0; i < al.ref.L - 1; i++) {
+      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `위 ${i + 1}`; tr.append(td0);
+      for (const k of cols) { const td = document.createElement('td'), cell = document.createElement('span'); cell.className = 'cell';
+        const b = B[k]; let main = '—', sub = '', tag = '', cls = 'na';
+        if (b && !b.ok) main = '띠 실패';
+        else if (b) { const j = al.map[k] ? al.map[k][i] : -1, j2 = al.map[k] ? al.map[k][i + 1] : -1;
+          if (j < 0 || j2 !== j + 1) main = '선 없음';
+          else if (!isFinite(b.gdev[j])) main = '계산 안 됨';
+          else { const pct = b.gdev[j] * 100, mm = b.gdev[j] * STD_TREAD_MM;
+            cls = mm >= LIMIT_MM ? 'hi' : mm <= -LIMIT_MM ? 'lo' : 'ok';
+            main = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`; sub = `${mm >= 0 ? '+' : ''}${mm.toFixed(1)}mm`; tag = cls === 'hi' ? '깊음' : cls === 'lo' ? '얕음' : '정상';
+            if (cls !== 'ok' && k !== 'main') flagged.push(`위 ${i + 1}칸 ${BANDS[k][2]} ${tag}`); } }
+        const bb = document.createElement('b'); bb.textContent = main; cell.append(bb);
+        for (const x of [sub, tag]) if (x) { const sm = document.createElement('small'); sm.textContent = x; cell.append(sm); }
+        cell.classList.add(cls); td.append(cell); tr.append(td); }
+      t.append(tr);
+    }
+    tw.append(t);
+    const vb = document.createElement('b'), vs = document.createElement('small');
+    vb.textContent = flagged.length ? `이상 ${flagged.length}칸: ${flagged.join(', ')}` : '10mm 넘는 칸 없음 (잰 칸 기준)';
+    vb.style.color = flagged.length ? 'var(--bad)' : 'var(--ok)';
+    vs.textContent = `이웃한 앞 모서리 사이 간격을 다른 칸으로 맞춘 원근 예측과 비교한 간격편차(%)입니다. mm는 표준 디딤폭 ${STD_TREAD_MM}mm로 환산했고, ±${LIMIT_MM}mm(약 ${(LIMIT_MM / STD_TREAD_MM * 100).toFixed(1)}%) 이상이면 깊음/얕음입니다.`;
+    v.append(vb, vs); body.append(v, tw); notes(body, B, true);
+  }
+  function notes(body, B, top) {
+    if (top) { const ul = document.createElement('ul'); ul.className = 'notes';
+      const lines = [
+        '아직 설계한 디딤폭비(앞 모서리 ~ 디딤판 안쪽 경계)는 코드에 없습니다. 안쪽 경계가 위 단 앞 모서리에 가려 따로 안 보이기 때문입니다. 그래서 이웃 앞 모서리 간격으로 봅니다.',
+        '위에서 본 앞 모서리 간격에는 디딤폭과 챌판 높이가 섞여 있습니다. 실내 계단에서 줄자와 비교했을 때 평균 차이 약 3%p였습니다(인계 문서 7-4).',
+        '칸 번호는 사진 아래쪽(가까운 쪽, 계단 위쪽)부터 셉니다. 위에서 내려다본 사진의 왼쪽은 실제 오른쪽입니다.',
+        '측정 코드는 텀프로젝트 코드 그대로이고, 간격편차는 base_fn.js의 combinedDeviation입니다.' ];
+      for (const k of ['L', 'C', 'R', 'main']) { const b = B[k]; if (b && !b.ok) lines.push(`${BANDS[k][2]} 띠: ${b.message}`);
+        else if (b) lines.push(`${BANDS[k][2]} 띠: 디딤폭 추세식(tread_top.js 방식) ${b.tlaw ? '통과, 오차 ' + (b.tlaw.mad * 100).toFixed(1) + '%' : '실패(오차 5% 초과)'}`); }
+      lines.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
+      body.append(ul); return; }
     const ul = document.createElement('ul'); ul.className = 'notes';
     const lines = [
       '측정 코드는 텀프로젝트 코드(base_fn.js · measure.js · features.js) 그대로입니다. 띠 위치만 det.js와 같은 방식으로 바꿔 넣었습니다.',
@@ -664,6 +719,14 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     body.append(ul);
   }
 
+  function setMode(m) {
+    MODE = m; $('mFront').setAttribute('aria-pressed', m === 'front'); $('mTop').setAttribute('aria-pressed', m === 'top');
+    $('cFloorLbl').textContent = m === 'top' ? '디딤판' : '바닥 선'; $('lgBase').hidden = m === 'top';
+    lastLive = null; redrawLive(); chip($('cFloor'), '', '—');
+    setMsg(m === 'top' ? '계단 위에서 아래를 내려다보며 찍으세요.' : '아래에서 계단 정면을 비추세요. 맨 아래 바닥 선까지 화면 안에.');
+  }
+  $('mFront').addEventListener('click', () => setMode('front'));
+  $('mTop').addEventListener('click', () => setMode('top'));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && stream && video.paused) video.play().catch(() => {}); });
   startCamera();
 })();
