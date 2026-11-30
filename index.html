@@ -92,6 +92,26 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
 .cell.hi b, .cell.lo b, .cell.hi small:last-child, .cell.lo small:last-child { color: var(--bad); }
 .cell.ok small:last-child { color: var(--ok); }
 .cell.na b { color: var(--mute); font-weight: 400; font-size: 12px; }
+.verdict.next .go { align-self: flex-start; margin-top: 6px; background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
+.adj { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--line); }
+.adj small { color: var(--mute); font-size: 12.5px; }
+.adj-row { display: grid; grid-template-columns: 1fr auto 3.2em auto; align-items: center; gap: 8px; font-size: 14px; }
+.adj-row b { text-align: center; font-variant-numeric: tabular-nums; }
+.pill.sq { width: 38px; height: 38px; padding: 0; display: grid; place-items: center; font-size: 18px; }
+.trio { display: inline-grid; grid-template-columns: repeat(3, 3.1em); gap: 3px; }
+.mini { border-radius: 6px; padding: 4px 0; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; }
+.mini.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.mini.hi, .mini.lo { background: color-mix(in srgb, var(--bad) 26%, transparent); color: var(--bad); font-weight: 600; }
+.mini.na { color: var(--mute); }
+.judge { font-size: 12.5px; white-space: normal; display: inline-block; min-width: 4em; }
+.judge.ok { color: var(--ok); } .judge.bad { color: var(--bad); font-weight: 600; }
+.pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pics figure { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pics figcaption { font-size: 12px; color: var(--mute); text-align: center; }
+.again { display: flex; gap: 8px; flex-wrap: wrap; }
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+details summary { cursor: pointer; color: var(--mute); font-size: 14px; padding: 4px 0; }
+details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
 .notes { font-size: 12.5px; color: var(--mute); line-height: 1.6; margin: 0; padding-left: 18px; }
 </style>
 </head>
@@ -101,7 +121,7 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
 <div class="app">
   <header class="top">
     <div class="title"><b>Riser 모바일 측정</b><span id="speed">카메라 대기</span></div>
-    <div class="modes"><button class="mode" id="mFront" aria-pressed="true">① 아래서 정면 · 단높이</button><button class="mode" id="mTop" aria-pressed="false">② 위에서 · 디딤폭</button></div>
+    <div class="modes"><button class="mode" id="mFront" aria-pressed="true">① 아래서 정면</button><button class="mode" id="mTop" aria-pressed="false">② 위에서 내려다봄</button></div>
     <div class="chips">
       <div class="chip" id="cLines"><small>앞 모서리</small><strong>—</strong></div>
       <div class="chip" id="cFloor"><small id="cFloorLbl">바닥 선</small><strong>—</strong></div>
@@ -578,10 +598,10 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d', { willReadFrequently: true });
     cx.drawImage(img, 0, 0, W, H);
     const buf = cx.getImageData(0, 0, W, H).data.buffer, id = ++shotSeq, t0 = performance.now(), mode = MODE;
-    $('sheetTitle').textContent = mode === 'top' ? '디딤폭 판정 (② 위에서)' : '단높이 판정 (① 정면)';
+    $('sheetTitle').textContent = mode === 'top' ? '② 위에서 찍은 사진 측정 중' : '① 정면 사진 측정 중';
     $('sheet').hidden = false; $('sheet').scrollTop = 0;
     $('sheetBody').innerHTML = `<div class="busy"><div class="spin"></div>${W}×${H} 사진을 측정하는 중 · 띠 4개(왼·가운데·오·기본)</div>`;
-    shotW.onmessage = e => { if (e.data.id !== id) return; render(c, e.data.out, { W, H, iw, ih, src, mode, wall: performance.now() - t0 }); };
+    shotW.onmessage = e => { if (e.data.id !== id) return; afterShot(mode, c, e.data.out, { W, H, iw, ih, src, mode, wall: performance.now() - t0 }); };
     shotW.postMessage({ id, mode: 'shot', W, H, rgba: buf, bands: Object.fromEntries(Object.entries(BANDS).map(([k, v]) => [k, [v[0], v[1]]])) }, [buf]);
   }
 
@@ -598,23 +618,28 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     return { ref, map };
   }
 
-  function render(canvas, out, info) {
-    const body = $('sheetBody'); body.innerHTML = '';
-    const B = out.bands || {};
-    // 사진 + 선
+  // 사진 위에 띠별 선과 번호를 그린 캔버스. marks: 'nose' = 앞 모서리마다, 'gap' = 앞 모서리 사이 칸마다. labelOf(i) = 표시할 번호
+  function drawShot(canvas, B, info, marks, labelOf) {
     const view = document.createElement('canvas'), maxW = 1400, s = Math.min(1, maxW / info.W);
     view.width = Math.round(info.W * s); view.height = Math.round(info.H * s); view.className = 'shot';
     const vctx = view.getContext('2d'); vctx.drawImage(canvas, 0, 0, view.width, view.height);
     for (const k of ['L', 'C', 'R']) if (B[k]) drawLines(vctx, B[k], s, s, Math.max(3, view.width / 160), false, info.mode === 'top');
     const al = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => B[k]).map(k => [k, B[k]])));
-    if (al) { vctx.font = `600 ${Math.round(view.width / 28)}px system-ui`; vctx.textBaseline = 'middle';
+    if (al) { vctx.textBaseline = 'middle';
       let lastY = Infinity; const r0 = view.width / 34;
-      const marks = info.mode === 'top' ? al.ref.nose.slice(0, -1).map((y, i) => (y + al.ref.nose[i + 1]) / 2) : al.ref.nose;
-      marks.forEach((y, i) => { const [x, yy] = unrot(al.ref.W * 0.2, y, al.ref.W, al.ref.H, al.ref.angle);
+      const ys = marks === 'gap' ? al.ref.nose.slice(0, -1).map((y, i) => (y + al.ref.nose[i + 1]) / 2) : al.ref.nose;
+      ys.forEach((y, i) => { const [x, yy] = unrot(al.ref.W * 0.2, y, al.ref.W, al.ref.H, al.ref.angle);
         const r = Math.max(view.width / 70, Math.min(r0, (lastY - yy * s) * 0.48)); lastY = yy * s;   // 위쪽 단은 간격이 좁아 번호를 작게
-        vctx.font = `600 ${Math.round(r * 1.2)}px system-ui`;
+        vctx.font = `600 ${Math.round(r * (String(labelOf(i)).length > 2 ? 0.9 : 1.2))}px system-ui`;
         vctx.fillStyle = 'rgba(15,20,23,.85)'; vctx.beginPath(); vctx.arc(x * s, yy * s, r, 0, 7); vctx.fill();
-        vctx.fillStyle = '#fff'; vctx.textAlign = 'center'; vctx.fillText(String(i + 1), x * s, yy * s + 1); }); }
+        vctx.fillStyle = '#fff'; vctx.textAlign = 'center'; vctx.fillText(String(labelOf(i)), x * s, yy * s + 1); }); }
+    return { view, al };
+  }
+
+  function render(canvas, out, info, body) {
+    body = body || $('sheetBody'); body.innerHTML = '';
+    const B = out.bands || {};
+    const { view, al } = drawShot(canvas, B, info, info.mode === 'top' ? 'gap' : 'nose', i => info.mode === 'top' ? `위${i + 1}` : i + 1);
     body.append(view);
 
     const meta = document.createElement('div'); meta.className = 'meta';
@@ -717,6 +742,128 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     for (const k of ['L', 'C', 'R', 'main']) { const b = B[k]; if (b && !b.ok) lines.push(`${BANDS[k][2]} 띠: ${b.message}`); else if (b && !b.law) lines.push(`${BANDS[k][2]} 띠: 추세 맞추기 실패(오차 5% 초과 또는 잰 단 4개 미만)`); }
     lines.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
     body.append(ul);
+  }
+
+  // ── ①+② 종합 ─────────────────────────────────────────
+  const shots = {};                    // front / top: { c, out, info }
+  let fOff = 1, tOff = null;           // 손으로 맞추는 단 번호: 정면 사진 맨 아래 선 = fOff단, 위 사진 맨 앞(가까운) 선 = tOff단
+  const POS = [['L', '왼'], ['C', '가운데'], ['R', '오']];
+  const TOP_SIDE = { L: 'R', C: 'C', R: 'L' };   // 위에서 내려다본 사진은 좌우가 바뀜: 실제 왼 = 사진 오른쪽 띠
+
+  function markModes() {
+    $('mFront').textContent = (shots.front ? '✓ ' : '') + '① 아래서 정면';
+    $('mTop').textContent = (shots.top ? '✓ ' : '') + '② 위에서 내려다봄';
+  }
+  function afterShot(mode, c, out, info) {
+    shots[mode] = { c, out, info }; markModes();
+    const body = $('sheetBody'); body.innerHTML = '';
+    if (mode === 'front') tOff = null;
+    if (shots.front && shots.top) { $('sheetTitle').textContent = '종합 판정 (① + ②)'; renderCombined(body); return; }
+    const other = mode === 'front' ? 'top' : 'front';
+    $('sheetTitle').textContent = mode === 'front' ? '① 정면 저장됨' : '② 위 사진 저장됨';
+    const box = document.createElement('div'); box.className = 'verdict next';
+    const b = document.createElement('b'); b.textContent = other === 'top' ? '다음: ② 계단 위에서 내려다보고 찍기' : '다음: ① 계단 아래에서 정면 찍기';
+    const sm = document.createElement('small'); sm.textContent = other === 'top'
+      ? '계단 맨 위에 서서 아래를 내려다보며 찍으세요. 맨 위 단 끝(층계참 모서리)이 화면 아래쪽에 들어오면 단 번호를 맞추기 쉽습니다.'
+      : '계단 아래에서 정면으로, 맨 아래 단부터 위쪽 단까지 들어오게 찍으세요.';
+    const go = document.createElement('button'); go.className = 'pill go'; go.textContent = other === 'top' ? '② 찍으러 가기' : '① 찍으러 가기';
+    go.addEventListener('click', () => { $('sheet').hidden = true; paused = false; setMode(other); });
+    box.append(b, sm, go); body.append(box);
+    const det = document.createElement('div'); body.append(det); render(c, out, info, det);
+  }
+
+  // 정면 사진: 단 s의 위치 k 단높이 비율 / 위 사진: 단 s의 위치 k 디딤폭(간격편차)
+  function frontVal(al, B, k, s) {
+    const i = s - fOff, b = B[k]; if (!b || !b.ok || !al || i < 0 || i >= al.ref.L) return { t: null };
+    const j = al.map[k] ? al.map[k][i] : -1;
+    if (j < 0) return { t: '선 없음' }; if (b.vis[j] === -1) return { t: '화면 밖' }; if (b.vis[j] === 0) return { t: '안 보임' };
+    if (!b.law) return { t: '추세 실패' }; if (!isFinite(b.rdev[j])) return { t: '경계 없음' };
+    return { v: b.rdev[j], mm: b.rdev[j] * STD_RISER_MM };
+  }
+  function topVal(al, B, k, s) {
+    if (!al || tOff == null) return { t: null };
+    const j = tOff - s - 1, b = B[k]; if (!b || !b.ok || j < 0 || j + 1 >= al.ref.L) return { t: null };   // 단 s의 디딤판 = 앞 모서리 s(위 사진 j+1번째)와 s+1(j번째) 사이
+    const a = al.map[k] ? al.map[k][j] : -1, a2 = al.map[k] ? al.map[k][j + 1] : -1;
+    if (a < 0 || a2 !== a + 1) return { t: '선 없음' }; if (!isFinite(b.gdev[a])) return { t: '계산 안 됨' };
+    return { v: b.gdev[a], mm: b.gdev[a] * STD_TREAD_MM };
+  }
+
+  function renderCombined(body) {
+    const F = shots.front, T = shots.top, FB = F.out.bands || {}, TB = T.out.bands || {};
+    const fAl = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => FB[k]).map(k => [k, FB[k]])));
+    const tAl = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => TB[k]).map(k => [k, TB[k]])));
+    if (tOff == null) tOff = fOff + (fAl ? fAl.ref.L - 1 : 0);   // 기본: 정면 사진 맨 위 선 = 위 사진 맨 앞 선
+    const summary = document.createElement('div'); summary.className = 'verdict';
+    const adj = document.createElement('div'); adj.className = 'adj';
+    const tblBox = document.createElement('div'); tblBox.className = 'tbl-wrap';
+    const pics = document.createElement('div'); pics.className = 'pics';
+    body.append(summary, adj, tblBox, pics);
+
+    const stepper = (label, get, set) => { const row = document.createElement('div'); row.className = 'adj-row';
+      const l = document.createElement('span'); l.textContent = label;
+      const minus = document.createElement('button'), val = document.createElement('b'), plus = document.createElement('button');
+      minus.className = plus.className = 'pill sq'; minus.textContent = '−'; plus.textContent = '+';
+      const show = () => { val.textContent = `${get()}단`; };
+      minus.addEventListener('click', () => { set(get() - 1); show(); draw(); }); plus.addEventListener('click', () => { set(get() + 1); show(); draw(); });
+      show(); row.append(l, minus, val, plus); return row; };
+    const adjHead = document.createElement('small'); adjHead.textContent = '두 사진의 단 번호 맞추기 (사진의 번호를 보고 틀리면 고치세요)';
+    adj.append(adjHead,
+      stepper('정면 사진 ①번 선(맨 아래)', () => fOff, v => { fOff = v; }),
+      stepper('위 사진 맨 앞 선(가장 가까운)', () => tOff, v => { tOff = v; }));
+
+    function draw() {
+      const tL = tAl ? tAl.ref.L : 0, fL = fAl ? fAl.ref.L : 0;
+      const sMin = Math.min(fL ? fOff : Infinity, tL ? tOff - tL + 1 : Infinity), sMax = Math.max(fL ? fOff + fL - 1 : -Infinity, tL ? tOff : -Infinity);
+      const flags = [];
+      const t = document.createElement('table'), hr = document.createElement('tr');
+      ['단', '단높이 (왼 · 가운데 · 오)', '디딤폭 (왼 · 가운데 · 오)', '판정'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); });
+      t.append(hr);
+      for (let s = sMax; s >= sMin; s--) {
+        const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${s}단`; tr.append(td0);
+        const bad = [], grp = {};
+        for (const [kind, get, std, hi, lo] of [['h', (k) => frontVal(fAl, FB, k, s), STD_RISER_MM, '높음', '낮음'], ['t', (k) => topVal(tAl, TB, TOP_SIDE[k], s), STD_TREAD_MM, '깊음', '얕음']]) {
+          const td = document.createElement('td'), wrap = document.createElement('span'); wrap.className = 'trio';
+          for (const [k, name] of POS) { const r = get(k), sp = document.createElement('span');
+            if (r.v === undefined) { sp.className = 'mini na'; sp.textContent = r.t ? '·' : ''; if (r.t) sp.title = r.t; }
+            else { const cls = r.mm >= LIMIT_MM ? 'hi' : r.mm <= -LIMIT_MM ? 'lo' : 'ok'; sp.className = 'mini ' + cls;
+              sp.textContent = `${r.v >= 0 ? '+' : ''}${(r.v * 100).toFixed(1)}`;
+              if (cls !== 'ok') { const key = `${kind === 'h' ? '단높이' : '디딤폭'} ${cls === 'hi' ? hi : lo}`; (grp[key] = grp[key] || []).push(name === '가운데' ? '가' : name); } }
+            wrap.append(sp); }
+          td.append(wrap); tr.append(td); }
+        for (const [key, ps] of Object.entries(grp)) bad.push(`${key}(${ps.join('·')})`);
+        const tdv = document.createElement('td'), vv = document.createElement('span');
+        vv.className = 'judge ' + (bad.length ? 'bad' : 'ok'); vv.textContent = bad.length ? bad.join(' ') : '정상';
+        tdv.append(vv); tr.append(tdv); t.append(tr);
+        if (bad.length) flags.push(`${s}단 ${bad.join(' ')}`);
+      }
+      tblBox.innerHTML = ''; tblBox.append(t);
+      summary.innerHTML = ''; const b = document.createElement('b'), sm = document.createElement('small');
+      b.textContent = flags.length ? `이상 ${flags.length}개 단` : '10mm 넘는 단 없음 (잰 칸 기준)'; b.style.color = flags.length ? 'var(--bad)' : 'var(--ok)';
+      sm.textContent = flags.length ? flags.join(' / ') : '';
+      const sm2 = document.createElement('small'); sm2.textContent = `숫자는 다른 단으로 맞춘 원근 예측 대비 %. 단높이 ±${(LIMIT_MM / STD_RISER_MM * 100).toFixed(1)}%(160mm 기준 10mm), 디딤폭 ±${(LIMIT_MM / STD_TREAD_MM * 100).toFixed(1)}%(295mm 기준 10mm) 넘으면 빨강. 빈칸·점(·)은 그 사진에서 못 잰 곳.`;
+      summary.append(b); if (sm.textContent) summary.append(sm); summary.append(sm2);
+      pics.innerHTML = '';
+      for (const [sh, lab, mk] of [[F, '① 정면', i => fOff + i], [T, '② 위에서', j => tOff - j]]) {
+        const fig = document.createElement('figure'), cap = document.createElement('figcaption');
+        cap.textContent = lab; fig.append(drawShot(sh.c, sh.out.bands || {}, sh.info, 'nose', mk).view, cap); pics.append(fig); }
+    }
+    draw();
+
+    const again = document.createElement('div'); again.className = 'again';
+    for (const [m, txt] of [['front', '① 다시 찍기'], ['top', '② 다시 찍기']]) { const bt = document.createElement('button'); bt.className = 'pill'; bt.textContent = txt;
+      bt.addEventListener('click', () => { delete shots[m]; markModes(); $('sheet').hidden = true; paused = false; setMode(m); }); again.append(bt); }
+    body.append(again);
+
+    const ul = document.createElement('ul'); ul.className = 'notes';
+    ['단 번호는 두 사진을 잇기 위해 사람이 맞춥니다(손으로 넣는 값). 기본은 "정면 사진 맨 아래 선 = 1단", "위 사진 맨 앞 선 = 정면 사진 맨 위 선과 같은 단"입니다. 바닥 줄을 선으로 잡았으면 정면 ①번 선을 0단으로 내리세요.',
+     '위에서 내려다본 사진은 좌우가 바뀌어서, 사진 오른쪽 띠를 실제 왼쪽으로 넣었습니다.',
+     '디딤폭은 이웃 앞 모서리 간격으로 본 간격편차(base_fn.js combinedDeviation)입니다. 설계한 디딤폭비(안쪽 경계까지)는 아직 코드에 없고, 이 간격에는 챌판 높이도 섞여 있습니다.',
+     '측정은 두 사진 모두 텀프로젝트 코드 그대로, 긴 변 ' + (F.info.H > F.info.W ? F.info.H : F.info.W) + 'px로 했습니다. 띠별 자세한 값은 아래에 있습니다.'
+    ].forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); });
+    body.append(ul);
+    for (const [sh, lab] of [[F, '① 정면 띠별 자세히'], [T, '② 위에서 띠별 자세히']]) {
+      const d = document.createElement('details'), sum = document.createElement('summary'), inner = document.createElement('div');
+      sum.textContent = lab; d.append(sum, inner); render(sh.c, sh.out, sh.info, inner); body.append(d); }
   }
 
   function setMode(m) {
