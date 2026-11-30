@@ -128,8 +128,8 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
     <button class="shutter" id="shutter" aria-label="찍어서 판정" disabled><span></span></button>
     <div class="side r">
       <select class="pill" id="res" aria-label="판정 해상도">
+        <option value="1500" selected>판정: 1500px (PC 실험과 같게)</option>
         <option value="0">판정: 원본 크기</option>
-        <option value="1500">판정: 긴 변 1500px</option>
       </select>
       <span id="camInfo"></span>
     </div>
@@ -522,7 +522,7 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     if (isFinite(ang)) chip($('cTilt'), Math.abs(ang) <= 3 ? 'ok' : Math.abs(ang) <= 10 ? 'warn' : 'bad', `${ang >= 0 ? '+' : ''}${ang.toFixed(1)}°`);
     if (!r.ok) setMsg(r.message || '선을 찾지 못했습니다', true);
     else if (r.vis[0] === -1) setMsg('맨 아래 바닥 선이 화면 밖입니다. 조금 뒤로 물러나세요.', true);
-    else setMsg('준비됨. 셔터를 누르면 원본 크기로 판정합니다.');
+    else setMsg('준비됨. 셔터를 누르면 화면에 보이는 범위를 판정합니다.');
   }
   function redrawLive() {
     const ctx = ov.getContext('2d'); ctx.clearRect(0, 0, ov.width, ov.height);
@@ -536,7 +536,13 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     let bmp = null, src = '카메라 화면';
     if ('ImageCapture' in window && track) {             // 지원하면 사진 모드(센서 원본 크기)로
       try { const blob = await new ImageCapture(track).takePhoto(); const b = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-        if ((b.width > b.height) === (video.videoWidth > video.videoHeight) && b.width >= video.videoWidth) { bmp = b; src = '사진 모드'; } } catch (_) {}
+        if ((b.width > b.height) === (video.videoWidth > video.videoHeight) && b.width >= video.videoWidth) {
+          // 사진 모드는 화면(16:9)보다 넓게(4:3) 찍히므로 미리보기와 같은 비율로 가운데를 잘라 화면에 보이던 범위만 쓴다
+          const ar = video.videoWidth / video.videoHeight; let cw = b.width, ch = b.height;
+          if (cw / ch > ar) cw = Math.round(ch * ar); else ch = Math.round(cw / ar);
+          const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+          c.getContext('2d').drawImage(b, (b.width - cw) / 2, (b.height - ch) / 2, cw, ch, 0, 0, cw, ch);
+          bmp = c; src = `사진 모드 ${b.width}×${b.height} → 화면 범위만`; } } catch (_) {}
     }
     if (!bmp) { const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0); bmp = c; }
     return { img: bmp, src };
@@ -571,7 +577,8 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
   function alignSteps(bands) {
     const okb = Object.entries(bands).filter(([, b]) => b.ok);
     if (!okb.length) return null;
-    const ref = okb.slice().sort((a, b) => b[1].L - a[1].L || (a[0] === 'C' ? -1 : 1))[0][1];
+    // 단 번호 기준: 실시간과 같은 기본 띠 → 가운데 띠 → 선이 가장 많은 띠 순 (가짜 선이 많은 띠가 기준이 되지 않게)
+    const pref = ['main', 'C', 'R', 'L'], ref = okb.slice().sort((a, b) => pref.indexOf(a[0]) - pref.indexOf(b[0]))[0][1];
     const map = {};
     for (const [k, b] of okb) { map[k] = ref.nose.map((y, i) => {
         const gap = Math.min(i > 0 ? ref.nose[i - 1] - y : Infinity, i < ref.L - 1 ? y - ref.nose[i + 1] : Infinity);
