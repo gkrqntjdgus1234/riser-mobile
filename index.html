@@ -1,0 +1,666 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Riser 모바일 측정</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#0f1417">
+<style>
+/* 카메라 앱 구성: 위 상태줄 · 가운데 카메라 화면 · 아래 셔터. 결과는 아래에서 올라오는 시트 */
+:root {
+  --bg: #0f1417; --panel: #182026; --line: #2a353d; --fg: #e8eef1; --mute: #93a3ad;
+  --nose: #3d9bff; --base: #2fd17f; --strip: rgba(255,255,255,.10);
+  --ok: #2fd17f; --warn: #ffb02e; --bad: #ff5a4f;
+  --sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; margin: 0; }
+:root { padding-top: env(safe-area-inset-top, 0px); box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; overflow: hidden; }
+button { font: inherit; color: inherit; }
+button:focus-visible, select:focus-visible, label:focus-within { outline: 2px solid var(--nose); outline-offset: 2px; }
+
+.app { height: 100%; display: grid; grid-template-rows: auto 1fr auto; }
+
+.top { padding: 10px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 8px; }
+.title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.title b { font-size: 16px; letter-spacing: .01em; }
+.title span { font-family: var(--mono); font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.chip { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chip small { font-size: 11px; color: var(--mute); letter-spacing: .04em; }
+.chip strong { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip[data-s="ok"] { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); } .chip[data-s="ok"] strong { color: var(--ok); }
+.chip[data-s="warn"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); } .chip[data-s="warn"] strong { color: var(--warn); }
+.chip[data-s="bad"] { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); } .chip[data-s="bad"] strong { color: var(--bad); }
+.msg { font-size: 13px; color: var(--mute); min-height: 18px; }
+.msg.bad { color: var(--bad); }
+
+.stage { position: relative; min-height: 0; display: grid; place-items: center; overflow: hidden; background: #000; }
+.box { position: relative; }
+.box video, .box canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.box video { object-fit: fill; }
+.empty { padding: 24px max(16px, env(safe-area-inset-left, 0px)); max-width: 420px; display: flex; flex-direction: column; gap: 12px; text-align: center; color: var(--mute); line-height: 1.55; }
+.empty b { color: var(--fg); font-size: 17px; }
+.legend { position: absolute; left: max(10px, env(safe-area-inset-left, 0px)); bottom: 10px; display: flex; gap: 10px; font-size: 12px; background: rgba(0,0,0,.55); padding: 5px 9px; border-radius: 8px; color: #fff; }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+
+.bar { padding: 12px max(16px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.side { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--mute); min-width: 0; }
+.side.r { align-items: flex-end; }
+.pill { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 8px 12px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.pill:active { transform: scale(.97); }
+select.pill { appearance: none; -webkit-appearance: none; max-width: 100%; }
+.shutter { width: 74px; height: 74px; border-radius: 50%; border: 4px solid var(--fg); background: transparent; padding: 5px; cursor: pointer; }
+.shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--fg); transition: transform .12s; }
+.shutter:active span { transform: scale(.88); }
+.shutter:disabled { opacity: .35; cursor: default; }
+input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+/* 결과 시트 */
+.sheet { position: fixed; inset: 0; background: var(--bg); overflow-y: auto; z-index: 20; padding-top: env(safe-area-inset-top, 0px); }
+.sheet-in { max-width: 720px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-right, 0px)) calc(28px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 14px; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.sheet-head h2 { margin: 0; font-size: 18px; }
+.busy { padding: 40px 0; text-align: center; color: var(--mute); }
+.busy .spin { width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--nose); border-radius: 50%; margin: 0 auto 12px; animation: sp 0.9s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .busy .spin { animation-duration: 3s; } }
+.shot { width: 100%; height: auto; border-radius: 10px; background: #000; display: block; }
+.meta { font-family: var(--mono); font-size: 12px; color: var(--mute); display: flex; flex-wrap: wrap; gap: 4px 14px; font-variant-numeric: tabular-nums; }
+.verdict { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.verdict b { font-size: 17px; }
+.verdict small { color: var(--mute); font-size: 13px; line-height: 1.5; }
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 14px; }
+th, td { padding: 7px 6px; text-align: center; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; color: var(--mute); font-weight: 500; }
+td:first-child, th:first-child { text-align: left; white-space: nowrap; }
+@media (max-width: 440px) { th, td { padding: 6px 2px; } .cell { min-width: 0; padding: 4px 3px; } .cell b { font-size: 13px; } }
+.cell { white-space: nowrap; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; min-width: 64px; padding: 4px 6px; border-radius: 8px; }
+.cell b { font-size: 14px; }
+.cell small { font-size: 11px; color: var(--mute); }
+.cell.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.cell.hi, .cell.lo { background: color-mix(in srgb, var(--bad) 22%, transparent); }
+.cell.hi b, .cell.lo b, .cell.hi small:last-child, .cell.lo small:last-child { color: var(--bad); }
+.cell.ok small:last-child { color: var(--ok); }
+.cell.na b { color: var(--mute); font-weight: 400; font-size: 12px; }
+.notes { font-size: 12.5px; color: var(--mute); line-height: 1.6; margin: 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+
+
+<div class="app">
+  <header class="top">
+    <div class="title"><b>Riser 모바일 측정</b><span id="speed">카메라 대기</span></div>
+    <div class="chips">
+      <div class="chip" id="cLines"><small>앞 모서리</small><strong>—</strong></div>
+      <div class="chip" id="cFloor"><small>바닥 선</small><strong>—</strong></div>
+      <div class="chip" id="cTilt"><small>기울기</small><strong>—</strong></div>
+    </div>
+    <div class="msg" id="msg">아래에서 계단 정면을 비추세요. 맨 아래 바닥 선까지 화면 안에.</div>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="box" id="box" hidden>
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="ov"></canvas>
+    </div>
+    <div class="empty" id="empty">
+      <b>카메라를 켜는 중</b>
+      <span id="emptyText">카메라 권한을 허용해 주세요.</span>
+    </div>
+    <div class="legend" id="legend" hidden><span><i style="background:var(--nose)"></i>앞 모서리</span><span><i style="background:var(--base)"></i>챌판 아래 경계</span></div>
+  </main>
+
+  <footer class="bar">
+    <div class="side">
+      <label class="pill" for="pick">사진 고르기</label>
+      <input type="file" id="pick" accept="image/*">
+      <label class="pill" for="snap" id="snapLbl" hidden>카메라 앱으로 찍기</label>
+      <input type="file" id="snap" accept="image/*" capture="environment">
+    </div>
+    <button class="shutter" id="shutter" aria-label="찍어서 판정" disabled><span></span></button>
+    <div class="side r">
+      <select class="pill" id="res" aria-label="판정 해상도">
+        <option value="0">판정: 원본 크기</option>
+        <option value="1500">판정: 긴 변 1500px</option>
+      </select>
+      <span id="camInfo"></span>
+    </div>
+  </footer>
+</div>
+
+<section class="sheet" id="sheet" hidden>
+  <div class="sheet-in">
+    <div class="sheet-head"><h2>단높이 판정</h2><button class="pill" id="back">다시 찍기</button></div>
+    <div id="sheetBody"></div>
+  </div>
+</section>
+
+<script type="text/plain" id="core">
+function dominantAngle(gray, W, H) {
+  // 밝기 변화 방향의 분포에서 수평에 가까운(±20도) 긴 선의 대표 기울기를 구한다
+  const st = Math.max(1, Math.round(Math.max(W, H) / 500)), w = Math.floor(W / st), h = Math.floor(H / st);
+  const g = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = gray[(y * st) * W + x * st];
+  const b = blur(g, w, h, 1.0), mag = [], ang = [];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    const gx = (b[i - w + 1] + 2 * b[i + 1] + b[i + w + 1]) - (b[i - w - 1] + 2 * b[i - 1] + b[i + w - 1]);
+    const gy = (b[i + w - 1] + 2 * b[i + w] + b[i + w + 1]) - (b[i - w - 1] + 2 * b[i - w] + b[i - w + 1]);
+    const m = Math.hypot(gx, gy); if (m < 1e-3) continue;
+    let a = Math.atan2(gy, gx) * 180 / Math.PI - 90;            // 선의 방향 = 기울기 방향에서 90도
+    a = ((a + 90) % 180 + 180) % 180 - 90;
+    if (Math.abs(a) <= 20) { mag.push(m); ang.push(a); }
+  }
+  if (mag.length < 50) return 0;
+  const sorted = Float32Array.from(mag).sort(), thr = sorted[Math.floor(sorted.length * 0.85)];
+  const bins = new Float64Array(81);
+  for (let i = 0; i < mag.length; i++) if (mag[i] >= thr) bins[Math.round((ang[i] + 20) * 2)] += mag[i];
+  let best = 0, bi = 40;
+  for (let i = 1; i < 80; i++) { const v = bins[i - 1] + 2 * bins[i] + bins[i + 1]; if (v > best) { best = v; bi = i; } }
+  const c = bi / 2 - 20; let sw = 0, sa = 0;
+  for (let i = 0; i < mag.length; i++) if (mag[i] >= thr && Math.abs(ang[i] - c) < 2) { sw += mag[i]; sa += mag[i] * ang[i]; }
+  return sw ? sa / sw : 0;
+}
+
+function blur(g, w, h, sigma) {
+  const r = Math.ceil(sigma * 3), k = []; let s = 0;
+  for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); s += v; }
+  for (let i = 0; i < k.length; i++) k[i] /= s;
+  const t = new Float32Array(w * h), o = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0; for (let i = -r; i <= r; i++) { const xx = Math.min(w - 1, Math.max(0, x + i)); a += k[i + r] * g[y * w + xx]; } t[y * w + x] = a; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0; for (let i = -r; i <= r; i++) { const yy = Math.min(h - 1, Math.max(0, y + i)); a += k[i + r] * t[yy * w + x]; } o[y * w + x] = a; }
+  return o;
+}
+
+function rotateGray(gray, W, H, deg) {
+  if (Math.abs(deg) < 0.01) return gray;
+  const t = deg * Math.PI / 180, a = Math.cos(t), b = Math.sin(t), cx = W / 2, cy = H / 2, o = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = x - cx, dy = y - cy;
+    let sx = a * dx - b * dy + cx, sy = b * dx + a * dy + cy;
+    sx = Math.min(W - 1.001, Math.max(0, sx)); sy = Math.min(H - 1.001, Math.max(0, sy));
+    const x0 = Math.floor(sx), y0 = Math.floor(sy), fx = sx - x0, fy = sy - y0, i = y0 * W + x0;
+    o[y * W + x] = (gray[i] * (1 - fx) + gray[i + 1] * fx) * (1 - fy) + (gray[i + W] * (1 - fx) + gray[i + W + 1] * fx) * fy;
+  }
+  return o;
+}
+
+function findPeaks(a, height, distance) {
+  const pk = [];
+  for (let i = 1; i < a.length - 1; i++) {
+    if (a[i] > a[i - 1]) { let j = i; while (j < a.length - 1 && a[j + 1] === a[i]) j++; if (j < a.length - 1 && a[j + 1] < a[i]) { const p = Math.floor((i + j) / 2); if (a[p] >= height) pk.push(p); } i = j; }
+  }
+  const keep = pk.map(() => true), ord = pk.map((_, i) => i).sort((x, y) => a[pk[y]] - a[pk[x]]);
+  for (const i of ord) { if (!keep[i]) continue; for (let j = 0; j < pk.length; j++) if (j !== i && keep[j] && Math.abs(pk[j] - pk[i]) < distance) keep[j] = false; }
+  return pk.filter((_, i) => keep[i]);
+}
+
+function peaksInStrip(gy, gw, H, x0, x1) {           // gy: 잘라낸 영역의 세로 밝기 변화, gw: 그 영역의 가로
+  const prof = new Float32Array(H), a = new Float32Array(H); let mx = 0;
+  for (let y = 0; y < H; y++) { let s = 0; for (let x = x0; x < x1; x++) s += gy[y * gw + x]; prof[y] = s / (x1 - x0); a[y] = Math.abs(prof[y]); if (a[y] > mx) mx = a[y]; }
+  return findPeaks(a, mx * 0.08, 5).map(p => {
+    let off = 0; if (p >= 1 && p < H - 1) { const d = a[p - 1] - 2 * a[p] + a[p + 1]; off = d !== 0 ? 0.5 * (a[p - 1] - a[p + 1]) / d : 0; }
+    return [p + off, a[p], Math.sign(prof[p])];
+  });
+}
+
+function ransacLines(c, Himg) {
+  const st = c.map(v => v[1]).slice().sort((x, y) => x - y), med = st.length % 2 ? st[(st.length - 1) / 2] : (st[st.length / 2 - 1] + st[st.length / 2]) / 2;
+  const order = c.map((_, i) => i).sort((i, j) => c[j][0] - c[i][0]);
+  const y = order.map(i => c[i][0]), s = order.map(i => Math.min(c[i][1], med * 3) - med), N = y.length;
+  let bestSc = 0, best = null;
+  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+    const g1 = y[i] - y[j]; if (g1 < 15) continue;
+    for (let k = j + 1; k < N; k++) {
+      const g2 = y[j] - y[k]; if (!(0.5 * g1 < g2 && g2 < 1.3 * g1)) continue;
+      const cc = (y[k] - 2 * y[j] + y[i]) / (2 * (y[j] - y[k])), b = y[i], a = y[j] * cc + y[j] - b;
+      const f = n => (a * n + b) / (cc * n + 1), got = new Map();
+      for (const dir of [1, -1]) for (let n = dir === 1 ? 0 : -1; Math.abs(n) < 40; n += dir) {
+        if (cc * n + 1 <= 0.05) break;
+        const yp = f(n); if (!(yp >= 0 && yp < Himg)) break;
+        const gap = cc * (n + 1) + 1 > 0.05 ? Math.abs(f(n + 1) - yp) : Math.abs(yp - f(n - 1));
+        if (gap < 8) break;
+        let m = 0, dm = Infinity; for (let q = 0; q < N; q++) { const d = Math.abs(y[q] - yp); if (d < dm) { dm = d; m = q; } }
+        if (dm > 0.15 * gap) break;
+        got.set(n, m);
+      }
+      let sc = 0; for (const m of got.values()) sc += s[m];
+      if (sc > bestSc) { bestSc = sc; best = [...got.keys()].sort((p, q) => p - q).map(n => order[got.get(n)]); }
+    }
+  }
+  return best;
+}
+
+function simplexMin(cost, A, b) {                    // min cost·x, A x = b, x >= 0. 마지막 m개 열 중 부호에 맞는 여유변수가 초기 기저
+  const m = A.length, n = cost.length, T = A.map((r, i) => r.concat([b[i]])), basis = new Array(m);
+  for (let i = 0; i < m; i++) { if (T[i][n] < 0) for (let j = 0; j <= n; j++) T[i][j] = -T[i][j]; }
+  for (let i = 0; i < m; i++) { let f = -1; for (let j = n - 1; j >= 0 && f < 0; j--) { if (Math.abs(T[i][j] - 1) < 1e-12) { let ok = true; for (let r = 0; r < m; r++) if (r !== i && Math.abs(T[r][j]) > 1e-12) ok = false; if (ok) f = j; } } basis[i] = f; }
+  for (let it = 0; it < 5000; it++) {
+    let e = -1;
+    for (let j = 0; j < n && e < 0; j++) { if (basis.includes(j)) continue; let rc = cost[j]; for (let i = 0; i < m; i++) rc -= cost[basis[i]] * T[i][j]; if (rc < -1e-9) e = j; }
+    if (e < 0) break;
+    let l = -1, br = Infinity;
+    for (let i = 0; i < m; i++) if (T[i][e] > 1e-12) { const r = T[i][n] / T[i][e]; if (r < br - 1e-12 || (Math.abs(r - br) <= 1e-12 && basis[i] < basis[l])) { br = r; l = i; } }
+    if (l < 0) return null;
+    const pv = T[l][e]; for (let j = 0; j <= n; j++) T[l][j] /= pv;
+    for (let i = 0; i < m; i++) if (i !== l) { const f = T[i][e]; if (f !== 0) for (let j = 0; j <= n; j++) T[i][j] -= f * T[l][j]; }
+    basis[l] = e;
+  }
+  const x = new Array(n).fill(0); for (let i = 0; i < m; i++) x[basis[i]] = T[i][n];
+  return x;
+}
+
+function gapDeviation(p) {                           // 창마다 교차비−4/3 = (2e_a − 4e_b + 2e_c)/9. |e| 합이 최소인 해(대부분의 단은 정상이라는 가정)
+  const n = p.length, G = n - 1; if (n < 4) return { e: new Array(G).fill(NaN), cr: [] };
+  const A = [], d = [];
+  for (let w = 0; w < n - 3; w++) { const q = p.slice(w, w + 4), cr = (q[2] - q[0]) * (q[3] - q[1]) / ((q[2] - q[1]) * (q[3] - q[0])); const r = new Array(G).fill(0); r[w] = 2 / 9; r[w + 1] = -4 / 9; r[w + 2] = 2 / 9; A.push(r); d.push(cr - 4 / 3); }
+  const m = d.length, lam = 20, cost = [], Aeq = [];
+  for (let i = 0; i < 2 * G; i++) cost.push(1); for (let i = 0; i < 2 * m; i++) cost.push(lam);
+  for (let i = 0; i < m; i++) { const row = A[i].concat(A[i].map(v => -v)); for (let j = 0; j < m; j++) row.push(i === j ? 1 : 0); for (let j = 0; j < m; j++) row.push(i === j ? -1 : 0); Aeq.push(row); }
+  const x = simplexMin(cost, Aeq, d), e = [];
+  for (let i = 0; i < G; i++) e.push(x ? x[i] - x[G + i] : 0);
+  return { e, cr: d.map(v => v + 4 / 3) };
+}
+
+// 기준 묶음을 바꿔가며 종합: 연속한 선 K개를 기준으로 원근 식을 맞추고 나머지 간격을 예측, 간격마다 기준별 편차의 중앙값
+function solve3(M, v) { const A = M.map((r, i) => r.concat([v[i]])); for (let c = 0; c < 3; c++) { let p = c; for (let r = c + 1; r < 3; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r; [A[c], A[p]] = [A[p], A[c]]; if (Math.abs(A[c][c]) < 1e-12) return null; for (let r = 0; r < 3; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k < 4; k++) A[r][k] -= f * A[c][k]; } } return [A[0][3] / A[0][0], A[1][3] / A[1][1], A[2][3] / A[2][2]]; }
+function fitProj(p, i0, K) {                         // y(n) = (a n + b) / (c n + 1), 선형 최소제곱
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
+  for (let n = i0; n < i0 + K; n++) { const r = [n - i0, 1, -(n - i0) * p[n]]; for (let a = 0; a < 3; a++) { v[a] += r[a] * p[n]; for (let b = 0; b < 3; b++) M[a][b] += r[a] * r[b]; } }
+  const s = solve3(M, v); if (!s) return null; return n => { const t = n - i0, d = s[2] * t + 1; return d > 0.02 ? (s[0] * t + s[1]) / d : NaN; };
+}
+function voteDeviation(p, K, mode) {
+  K = K || 4; const L = p.length, G = L - 1, rows = [];
+  for (let i0 = 0; i0 + K <= L; i0++) { const f = fitProj(p, i0, K); const row = new Array(G).fill(NaN); if (f) for (let k = 0; k < G; k++) { const g = f(k + 1) - f(k), m = p[k + 1] - p[k]; if (isFinite(g) && Math.abs(g) > 2 && Math.sign(g) === Math.sign(m)) row[k] = m / g - 1; } rows.push({ start: i0, e: row }); }
+  const med = a => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : NaN; };
+  const e = [], agree = [], votes = [];
+  for (let k = 0; k < G; k++) { const col = rows.filter(r => mode === 'all' || k < r.start || k >= r.start + K - 1).map(r => r.e[k]).filter(isFinite); const m = med(col); e.push(m); votes.push(col.length);
+    const lab = v => v > 0.03 ? 1 : v < -0.03 ? -1 : 0; agree.push(col.length ? col.filter(v => lab(v) === lab(m)).length / col.length : 0); }
+  return { e, rows, agree, votes, K };
+}
+
+function combinedDeviation(p) {                      // 가운데 간격은 교차비 묶음 종합, 양 끝 간격은 기준을 바꿔가며 본 결과의 중앙값
+  const lp = gapDeviation(p), vt = voteDeviation(p, 4, 'all'), G = p.length - 1, e = lp.e.slice();
+  if (G >= 3) { if (isFinite(vt.e[0])) e[0] = vt.e[0]; if (isFinite(vt.e[G - 1])) e[G - 1] = vt.e[G - 1]; }
+  return { e, lp: lp.e, vote: vt, cr: lp.cr };
+}
+
+
+// ── 측정: 사진 → 앞 모서리 선(7줄) + 챌판 아래 경계(안쪽 모서리·바닥 선) ──
+const med = a => { const s = a.filter(isFinite).sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : NaN; };
+function fitABC(p) {                                 // y(n) = (a n + b)/(c n + 1) 의 a, b, c
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
+  for (let n = 0; n < p.length; n++) { if (!isFinite(p[n])) continue; const r = [n, 1, -n * p[n]]; for (let a = 0; a < 3; a++) { v[a] += r[a] * p[n]; for (let b = 0; b < 3; b++) M[a][b] += r[a] * r[b]; } }
+  return solve3(M, v);
+}
+function measure(gray0, W, H, X0, X1) { X0 = X0 ?? 0.38; X1 = X1 ?? 0.66;
+  const angle = dominantAngle(gray0, W, H), gray = rotateGray(gray0, W, H, angle);
+  const xs = []; for (let i = 0; i < 8; i++) xs.push(X0 + (X1 - X0) * i / 7);
+  const cx0 = Math.max(0, Math.floor(W * xs[0]) - 8), cx1 = Math.min(W, Math.floor(W * xs[7]) + 8), gw = cx1 - cx0;
+  const crop = new Float32Array(gw * H); for (let y = 0; y < H; y++) for (let x = 0; x < gw; x++) crop[y * gw + x] = gray[y * W + cx0 + x];
+  const g = blur(crop, gw, H, 1.5), gy = new Float32Array(gw * H);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < gw - 1; x++) { const i = y * gw + x; gy[i] = (g[i + gw - 1] + 2 * g[i + gw] + g[i + gw + 1]) - (g[i - gw - 1] + 2 * g[i - gw] + g[i - gw + 1]); }
+  const strips = []; for (let i = 0; i < 7; i++) strips.push([Math.floor(W * xs[i]), Math.floor(W * xs[i + 1])]);
+  const cand = strips.map(s => peaksInStrip(gy, gw, H, s[0] - cx0, s[1] - cx0));
+  const fail = msg => ({ ok: false, angle, message: msg, strips, W, H });
+  const cover = pk => { let cov = 1; for (const ord of [[2, 1, 0], [4, 5, 6]]) { let y = pk[0]; for (const si of ord) { let bd = 7, by = null; for (const c of cand[si]) if (c[2] === pk[2] && Math.abs(c[0] - y) < bd) { bd = Math.abs(c[0] - y); by = c[0]; } if (by === null) break; y = by; cov++; } } return cov >= 5; };
+  let mid = cand[3].filter(cover);
+  if (mid.length < 4) return fail('계단 모서리 선을 4개 이상 찾지 못했습니다');
+  let sel = ransacLines(mid, H);
+  if (!sel || sel.length < 4) return fail('간격이 규칙적인 모서리 선을 4개 이상 찾지 못했습니다');
+  // 같은 종류의 선으로 맞추기: 세기로 가중한 밝기 방향이 한쪽으로 70% 이상이면 그 방향의 선만으로 다시 고른다
+  let wp = 0, wn = 0; for (const i of sel) { if (mid[i][2] > 0) wp += mid[i][1]; else wn += mid[i][1]; }
+  const maj = wp >= wn ? 1 : -1, purity = Math.max(wp, wn) / (wp + wn);
+  if (purity >= 0.7 && purity < 1) { const m2 = mid.filter(p => p[2] === maj), s2 = m2.length >= 4 ? ransacLines(m2, H) : null; if (s2 && s2.length >= Math.max(4, sel.length - 2)) { mid = m2; sel = s2; } }
+  let base = sel.map(i => mid[i]); const L = base.length;
+  let mixed = false;
+  if (purity < 0.7) {                                // 띠 종류가 섞인 계단: 선 묶음의 맨 아래 강한 가장자리(챌판이 시작하는 곳)로 통일
+    mixed = true; const ys = base.map(b => b[0]);
+    base = base.map((b, li) => { const gp = Math.min(li ? ys[li - 1] - ys[li] : Infinity, li < L - 1 ? ys[li] - ys[li + 1] : Infinity), w = 0.16 * gp;
+      const near = cand[3].filter(c => Math.abs(c[0] - b[0]) <= w), top = Math.max(...near.map(c => c[1]));
+      const low = near.filter(c => c[0] > b[0] && c[1] >= 0.35 * top).sort((x, y) => y[0] - x[0])[0]; return low || b; });
+  }
+  const gaps = base.map((b, li) => Math.min(...base.filter((_, j) => j !== li).map(o => Math.abs(o[0] - b[0]))));
+  const P = Array.from({ length: 7 }, () => new Array(L).fill(NaN)); P[3] = base.map(b => b[0]);
+  const S = Array.from({ length: 7 }, () => new Array(L).fill(NaN)); S[3] = base.map(b => b[1]);
+  for (const ord of [[2, 1, 0], [4, 5, 6]]) for (const si of ord) { const prev = si < 3 ? P[si + 1] : P[si - 1]; for (let li = 0; li < L; li++) { if (isNaN(prev[li])) continue;
+      if (mixed) { let bd = Math.max(3, 0.06 * gaps[li]); for (const c of cand[si]) if (c[2] === base[li][2] && Math.abs(c[0] - prev[li]) < bd) { bd = Math.abs(c[0] - prev[li]); P[si][li] = c[0]; S[si][li] = c[1]; } }   // 섞인 계단은 가장 가까운 같은 방향 선
+      else { let bs = -1; for (const c of cand[si]) if (c[2] === base[li][2] && Math.abs(c[0] - prev[li]) < 0.2 * gaps[li] && c[1] > bs) { bs = c[1]; P[si][li] = c[0]; S[si][li] = c[1]; } } } }
+  const nose = []; for (let li = 0; li < L; li++) nose.push(med(P.map(r => r[li])));
+  // 챌판 아래 경계: 챌판 높이(px)는 깊이에 반비례 → r(l) = ρ/(1 + c·l). ρ 하나로 모든 단을 동시에 맞춘다
+  const abc = fitABC(nose), c0 = abc && abc[2] > 0.01 ? abc[2] : 0.1;
+  const E = strips.map(s => { const a = new Float32Array(H); for (let y = 0; y < H; y++) { let t = 0; for (let x = s[0] - cx0; x < s[1] - cx0; x++) t += gy[y * gw + x]; a[y] = Math.abs(t / (s[1] - s[0])); } return a; });
+  const at = (a, y) => { if (!(y >= 1 && y < H - 2)) return NaN; const i = Math.floor(y), f = y - i; return a[i] * (1 - f) + a[i + 1] * f; };
+  const cap = 3 * med(base.map(b => b[1])), g0 = nose[0] - nose[1], nmin = Math.max(4, Math.ceil(0.4 * (L - 1)));
+  const evid = (rho, c) => { let s = 0, n = 0;
+    for (let l = 1; l < L; l++) { const rl = rho / (1 + c * l), gp = nose[l - 1] - nose[l]; if (rl > gp / 1.3 || rl < 0.12 * gp) continue; let v = 0, m = 0;   // 아래쪽 선 가까이는 그 선의 띠와 헷갈리므로 보지 않는다
+      for (let si = 0; si < 7; si++) { if (isNaN(P[si][l])) continue; const y = P[si][l] + rl, e = Math.max(at(E[si], y - 1), at(E[si], y), at(E[si], y + 1)); if (isFinite(e)) { v += Math.min(e, cap); m++; } }
+      if (m) { s += v / m; n++; } }
+    return { rho, c, score: n ? s / n : 0, n }; };
+  const peaks = [];
+  for (const c of [0.8, 0.9, 1, 1.1, 1.25].map(k => k * c0)) { const a = []; for (let rho = 0.12 * g0; rho < 1.5 * g0; rho += 0.5) a.push(evid(rho, c));
+    const sm = a.map((o, i) => { let t = 0, m = 0; for (let j = Math.max(0, i - 3); j <= Math.min(a.length - 1, i + 3); j++) if (a[j].n === o.n) { t += a[j].score; m++; } return t / m; });
+    for (let i = 1; i < a.length - 1; i++) if (a[i].n >= nmin && sm[i] >= sm[i - 1] && sm[i] > sm[i + 1]) peaks.push({ rho: a[i].rho, c, score: sm[i], n: a[i].n }); }
+  let rho = NaN, cc = c0, innerScore = 0;
+  if (peaks.length) { const top = Math.max(...peaks.map(o => o.score)), okp = peaks.filter(o => o.score >= 0.4 * top), far = Math.max(...okp.map(o => o.rho));
+    // 강한 경계 중 가장 아래쪽(ρ가 큰) 것이 챌판 면이 끝나는 곳. 비슷한 ρ끼리는 점수가 높은 쪽
+    const best = okp.filter(o => o.rho >= 0.9 * far).sort((x, y) => y.score - x.score)[0];
+    rho = best.rho; cc = best.c; innerScore = best.score / (med(base.map(b => b[1])) || 1); }
+  const Q = Array.from({ length: 7 }, () => new Array(L).fill(NaN)), vis = new Array(L).fill(0);   // vis: 1=보임, 0=가려짐(눈높이 위), -1=화면 밖
+  const refine = winK => { for (const q of Q) q.fill(NaN);
+    for (let l = 0; l < L; l++) { const rl = rho / (1 + cc * l), gp = l ? nose[l - 1] - nose[l] : Infinity;
+      if (l === 0 && nose[0] + rl > H - 4) { vis[l] = -1; continue; }
+      if (l > 0 && rl > gp / 1.3) { vis[l] = 0; continue; }
+      vis[l] = 1; const win = Math.max(3, winK * rl);
+      for (let si = 0; si < 7; si++) { if (isNaN(P[si][l])) continue; const y = P[si][l] + rl, lo = P[si][l] + 0.3 * rl, hi = l && isFinite(P[si][l - 1]) ? P[si][l - 1] - 0.3 * rl : H - 3;   // 위쪽 선과 아래쪽 선 근처는 제외
+        let bs = -1; for (const cd of cand[si]) if (Math.abs(cd[0] - y) <= win && cd[0] > lo && cd[0] < hi && cd[1] > bs) { bs = cd[1]; Q[si][l] = cd[0]; } } } };
+  if (isFinite(rho)) { refine(0.2);
+    // 찾은 챌판 높이로 ρ, c를 다시 맞춘 뒤(1/r 은 단 번호에 대해 직선) 좁은 창으로 한 번 더
+    const pts = []; for (let l = 0; l < L; l++) { const r = med(Q.map((q, s) => q[l] - P[s][l])); if (isFinite(r) && r > 2) pts.push([l, 1 / r]); }
+    if (pts.length >= 4) { const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) sl.push((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0])); const b1 = med(sl), b0 = med(pts.map(p => p[1] - b1 * p[0]));
+      if (b0 > 0 && b1 > 0) { rho = 1 / b0; cc = b1 / b0; refine(0.2); } } }
+  return { ok: true, angle, strips, W, H, L, P, S, nose, sign: base.map(b => b[2]), maj, purity, mixed, strength: base.map(b => b[1]), c: cc, c0, rho, innerScore, Q, vis };
+}
+
+// ── 피처: 측정값(선 위치) → 단마다 숫자 9개. 19개 → 12개(겹침·어려움) → 9개(빼도 숫자 시험·그림 시험 모두 그대로인 3개를 뺌) ──
+const LIMIT_MM = 10;                                 // 판정 기준: 나머지 단(중앙값)보다 10mm 이상 높거나 낮음
+const FEATS = [
+  { k: 'g_dev', g: 'gap',   name: '간격편차' },          { k: 'cr_a', g: 'gap',   name: '교차비(위 칸)' },
+  { k: 'cr_b',  g: 'gap',   name: '교차비(가운데 칸)' }, { k: 'cr_c', g: 'gap',   name: '교차비(아래 칸)' },
+  { k: 'r_dev', g: 'riser', name: '챌판높이비' },        { k: 'r_ok', g: 'riser', name: '챌판 측정됨' },
+  { k: 'str',   g: 'line',  name: '선 세기' },           { k: 'pure', g: 'line',  name: '선 종류 순도' },
+  { k: 'g_px',  g: 'place', name: '간격 픽셀 크기' } ];
+const GROUPS = { gap: '앞 모서리 간격', riser: '챌판 면', line: '선 상태', place: '단의 위치' };
+// 아래 x에는 모델에 넣지 않는 값(g_noise, same, end)도 남겨 둔다. 화면에서 보류 이유를 설명할 때 쓴다
+const LABELS = ['높음', '낮음', '측정오류'];
+const sd = a => { const v = a.filter(isFinite); if (v.length < 2) return 0; const m = v.reduce((s, x) => s + x, 0) / v.length; return Math.sqrt(v.reduce((s, x) => s + (x - m) ** 2, 0) / v.length); };
+function riserLaw(rm) {                              // 챌판 픽셀 높이의 역수는 단 번호에 대해 직선. 튀는 단에 덜 끌리도록 기울기들의 중앙값으로 맞춘다
+  const pts = []; rm.forEach((r, l) => { if (isFinite(r) && r > 2) pts.push([l, 1 / r]); });
+  if (pts.length < 4) return null;
+  const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) sl.push((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0]));
+  const b1 = med(sl), b0 = med(pts.map(p => p[1] - b1 * p[0])); if (!(b0 > 0) || b0 + b1 * pts[pts.length - 1][0] <= 0) return null;
+  const hat = l => 1 / (b0 + b1 * l), mad = med(pts.map(p => Math.abs(1 / p[1] / hat(p[0]) - 1)));
+  return mad <= 0.05 ? { hat, mad, n: pts.length } : null;
+}
+function featurize(m) {
+  const L = m.L, G = L - 1, rows = m.P.filter(r => !r.some(isNaN)), E = rows.map(r => combinedDeviation(r).e);
+  const nose = m.nose, full = combinedDeviation(nose), cr = full.cr.map(v => v - 4 / 3);
+  const rS = m.Q.map((q, s) => q.map((v, l) => v - m.P[s][l])), rm = []; for (let l = 0; l < L; l++) rm.push(m.vis[l] === 1 ? med(rS.map(r => r[l])) : NaN);
+  const law = riserLaw(rm), ms = med(m.strength) || 1, steps = [];
+  for (let l = 0; l < L; l++) {
+    const k = l - 1, hasG = l >= 1, hasR = !!law && isFinite(rm[l]) && rS.filter(r => isFinite(r[l])).length >= 3;
+    if (!hasG && !hasR) { steps.push({ l, x: null, why: m.vis[l] === -1 ? '바닥 선이 화면 밖' : '바닥 선을 찾지 못함' }); continue; }
+    const col = hasG ? E.map(r => r[k]) : [], gp = hasG ? nose[k] - nose[l] : NaN, rh = law ? law.hat(l) : NaN;
+    const x = {
+      g_dev: hasG ? (col.length ? med(col) : full.e[k]) : 0,
+      cr_a: hasG && k - 2 >= 0 ? cr[k - 2] : 0, cr_b: hasG && k - 1 >= 0 && k - 1 < cr.length ? cr[k - 1] : 0, cr_c: hasG && k < cr.length ? cr[k] : 0,
+      r_dev: hasR ? rm[l] / rh - 1 : 0, r_ok: hasR ? 1 : 0,
+      g_noise: hasG ? sd(col) : 0, str: Math.min(2, Math.min(m.strength[l], hasG ? m.strength[k] : Infinity) / ms),
+      same: (m.sign[l] === m.maj && (!hasG || m.sign[k] === m.maj)) ? 1 : 0, pure: m.purity,
+      g_px: hasG ? gp / 100 : 0, end: (l <= 1 || l === L - 1) ? 1 : 0 };
+    steps.push({ l, x, hasG, hasR, vis: m.vis[l], gapPx: gp, rPx: rm[l] });
+  }
+  return { steps, law, cr: full.cr, refs: full.vote };
+}
+const vec = x => FEATS.map(f => x[f.k]);
+</script>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const LIVE_LONG = 640;               // 실시간 미리보기는 긴 변 640px로 줄여 기본 띠(38~66%)만 측정
+  const STD_RISER_MM = 160;            // % → mm 환산에 쓰는 표준 단높이 (사진만으로는 mm를 알 수 없음)
+  const LIMIT_MM = 10;                 // 판정 기준 10mm
+  const BANDS = { L: [0.29, 0.37, '왼'], C: [0.46, 0.54, '가운데'], R: [0.58, 0.66, '오'], main: [0.38, 0.66, '기본'] };
+
+  // ── 측정 코드를 Web Worker로 ─────────────────────────────
+  const workerSrc = $('core').textContent + `
+const toGray = (rgba, W, H) => { const g = new Float32Array(W * H), d = new Uint8ClampedArray(rgba);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 19595 + d[j + 1] * 38470 + d[j + 2] * 7471 + 0x8000) >> 16;   // PIL convert('L')과 같은 식
+  return g; };
+const pick = r => ({ ok: r.ok, message: r.message, angle: r.angle, strips: r.strips, W: r.W, H: r.H, L: r.L, P: r.P, Q: r.Q, vis: r.vis, nose: r.nose });
+self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = performance.now(); let out;
+  try {
+    const g = toGray(rgba, W, H);
+    if (mode === 'live') out = pick(measure(g, W, H));
+    else { out = { bands: {} };
+      for (const [k, [a, b]] of Object.entries(bands)) { const r = measure(g, W, H, a, b);
+        if (!r.ok) { out.bands[k] = pick(r); continue; }
+        const rS = r.Q.map((q, s) => q.map((v, l) => v - r.P[s][l])), rm = [];
+        for (let l = 0; l < r.L; l++) rm.push(r.vis[l] === 1 && rS.filter(x => isFinite(x[l])).length >= 3 ? med(rS.map(x => x[l])) : NaN);
+        const law = riserLaw(rm);
+        out.bands[k] = Object.assign(pick(r), { X: [a, b], rm, law: law ? { mad: law.mad, n: law.n } : null, rdev: rm.map((v, l) => law && isFinite(v) ? v / law.hat(l) - 1 : NaN) }); } }
+  } catch (err) { out = { ok: false, message: '계산 오류: ' + (err && err.message || err) }; }
+  out.ms = performance.now() - t0; self.postMessage({ id, out }); };`;
+  const workerURL = URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }));
+  const liveW = new Worker(workerURL), shotW = new Worker(workerURL);
+
+  // ── 상태 표시 ──────────────────────────────────────────
+  const chip = (el, s, text) => { el.dataset.s = s || ''; el.querySelector('strong').textContent = text; };
+  const setMsg = (t, bad) => { const m = $('msg'); m.textContent = t; m.classList.toggle('bad', !!bad); };
+
+  // 회전된 좌표(측정 코드 안) → 원래 사진 좌표. rotateGray와 같은 식
+  const unrot = (x, y, W, H, deg) => { const t = deg * Math.PI / 180, a = Math.cos(t), b = Math.sin(t), dx = x - W / 2, dy = y - H / 2;
+    return [a * dx - b * dy + W / 2, b * dx + a * dy + H / 2]; };
+
+  function drawLines(ctx, r, sx, sy, lw, showStrips) {
+    if (showStrips && r.strips) { ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--strip');
+      const a = r.strips[0][0], b = r.strips[r.strips.length - 1][1]; ctx.fillRect(a * sx, 0, (b - a) * sx, r.H * sy); }
+    if (!r.ok) return;
+    const seg = (si, y, color) => { if (!isFinite(y)) return; const [x0, x1] = r.strips[si];
+      const p = unrot(x0, y, r.W, r.H, r.angle), q = unrot(x1, y, r.W, r.H, r.angle);
+      ctx.strokeStyle = color; ctx.beginPath(); ctx.moveTo(p[0] * sx, p[1] * sy); ctx.lineTo(q[0] * sx, q[1] * sy); ctx.stroke(); };
+    ctx.lineWidth = lw; ctx.lineCap = 'round';
+    for (let si = 0; si < 7; si++) for (let l = 0; l < r.L; l++) { seg(si, r.P[si][l], '#3d9bff'); seg(si, r.Q[si][l], '#2fd17f'); }
+  }
+
+  // ── 카메라 ─────────────────────────────────────────────
+  const video = $('video'), ov = $('ov'), box = $('box'), stage = $('stage');
+  let stream = null, track = null, liveBusy = false, frames = [], lastLive = null, paused = false;
+  const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
+
+  function fitBox() {
+    if (!video.videoWidth) return;
+    const ar = video.videoWidth / video.videoHeight, sw = stage.clientWidth, sh = stage.clientHeight;
+    let w = sw, h = sw / ar; if (h > sh) { h = sh; w = sh * ar; }
+    box.style.width = w + 'px'; box.style.height = h + 'px';
+    const dpr = Math.min(2, window.devicePixelRatio || 1); ov.width = Math.round(w * dpr); ov.height = Math.round(h * dpr);
+    redrawLive();
+  }
+  addEventListener('resize', fitBox);
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return noCamera('이 페이지에서는 브라우저가 카메라를 열어 주지 않습니다 (HTTPS 주소에서 열어야 함).');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    } catch (e) { return noCamera(e && e.name === 'NotAllowedError' ? '카메라 권한이 거부되었습니다. 브라우저 설정에서 허용하거나, 아래 버튼으로 사진을 찍어 올리세요.' : '카메라를 열지 못했습니다 (' + (e && e.name || e) + ').'); }
+    track = stream.getVideoTracks()[0];
+    video.srcObject = stream;
+    await new Promise(r => video.readyState >= 1 ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
+    try { await video.play(); } catch (_) {}
+    $('empty').hidden = true; box.hidden = false; $('legend').hidden = false; $('shutter').disabled = false;
+    $('camInfo').textContent = `화면 ${video.videoWidth}×${video.videoHeight}`;
+    fitBox(); loop();
+    try { await navigator.wakeLock?.request('screen'); } catch (_) {}
+  }
+  function noCamera(text) {
+    $('emptyText').textContent = text + ' 아래 [카메라 앱으로 찍기]나 [사진 고르기]로도 같은 판정을 할 수 있습니다.';
+    $('empty').querySelector('b').textContent = '실시간 카메라를 쓸 수 없음';
+    $('snapLbl').hidden = false; $('speed').textContent = '실시간 꺼짐';
+    setMsg('사진을 찍어 올리면 판정합니다.');
+  }
+
+  function loop() {
+    if (paused || liveBusy || !video.videoWidth) { requestAnimationFrame(loop); return; }
+    const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, LIVE_LONG / Math.max(vw, vh));
+    const W = Math.round(vw * k), H = Math.round(vh * k);
+    grab.width = W; grab.height = H; gctx.drawImage(video, 0, 0, W, H);
+    const buf = gctx.getImageData(0, 0, W, H).data.buffer;
+    liveBusy = true; liveW.postMessage({ id: 'live', mode: 'live', W, H, rgba: buf }, [buf]);
+    requestAnimationFrame(loop);
+  }
+  liveW.onmessage = e => {
+    liveBusy = false; const r = e.data.out, now = performance.now();
+    frames.push(now); frames = frames.filter(t => now - t < 2000);
+    $('speed').textContent = `${(frames.length / 2).toFixed(1)}회/초 · ${Math.round(r.ms)}ms · ${r.W || '?'}px폭`;
+    lastLive = r; showChecks(r); redrawLive();
+  };
+  function showChecks(r) {
+    const L = r.ok ? r.L : 0;
+    chip($('cLines'), L >= 4 ? 'ok' : 'bad', r.ok ? `${L}개` : '4개 미만');
+    if (r.ok) { const v = r.vis[0]; chip($('cFloor'), v === -1 ? 'bad' : v === 1 ? 'ok' : 'warn', v === -1 ? '화면 밖' : v === 1 ? '화면 안' : '못 찾음'); }
+    else chip($('cFloor'), '', '—');
+    const ang = r.angle;
+    if (isFinite(ang)) chip($('cTilt'), Math.abs(ang) <= 3 ? 'ok' : Math.abs(ang) <= 10 ? 'warn' : 'bad', `${ang >= 0 ? '+' : ''}${ang.toFixed(1)}°`);
+    if (!r.ok) setMsg(r.message || '선을 찾지 못했습니다', true);
+    else if (r.vis[0] === -1) setMsg('맨 아래 바닥 선이 화면 밖입니다. 조금 뒤로 물러나세요.', true);
+    else setMsg('준비됨. 셔터를 누르면 원본 크기로 판정합니다.');
+  }
+  function redrawLive() {
+    const ctx = ov.getContext('2d'); ctx.clearRect(0, 0, ov.width, ov.height);
+    if (!lastLive || !lastLive.W) return;
+    const dpr = ov.width / box.clientWidth;
+    drawLines(ctx, lastLive, ov.width / lastLive.W, ov.height / lastLive.H, 3 * dpr, true);
+  }
+
+  // ── 찍어서 판정 ────────────────────────────────────────
+  async function captureFromCamera() {
+    let bmp = null, src = '카메라 화면';
+    if ('ImageCapture' in window && track) {             // 지원하면 사진 모드(센서 원본 크기)로
+      try { const blob = await new ImageCapture(track).takePhoto(); const b = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+        if ((b.width > b.height) === (video.videoWidth > video.videoHeight) && b.width >= video.videoWidth) { bmp = b; src = '사진 모드'; } } catch (_) {}
+    }
+    if (!bmp) { const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0); bmp = c; }
+    return { img: bmp, src };
+  }
+  async function fromFile(file) {
+    const b = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+    if (!b) { alertSheet('이 사진을 열지 못했습니다. JPG나 PNG로 다시 골라 주세요.'); return; }
+    judge(b, '고른 사진');
+  }
+  $('pick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) fromFile(f); });
+  $('snap').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) fromFile(f); });
+  $('shutter').addEventListener('click', async () => { $('shutter').disabled = true; try { const { img, src } = await captureFromCamera(); judge(img, src); } finally { $('shutter').disabled = false; } });
+  $('back').addEventListener('click', () => { $('sheet').hidden = true; paused = false; });
+
+  function alertSheet(text) { $('sheet').hidden = false; $('sheetBody').innerHTML = ''; const p = document.createElement('p'); p.textContent = text; $('sheetBody').append(p); }
+
+  let shotSeq = 0;
+  function judge(img, src) {
+    paused = true;
+    const lim = +$('res').value, iw = img.width, ih = img.height, k = lim ? Math.min(1, lim / Math.max(iw, ih)) : 1;
+    const W = Math.round(iw * k), H = Math.round(ih * k);
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(img, 0, 0, W, H);
+    const buf = cx.getImageData(0, 0, W, H).data.buffer, id = ++shotSeq, t0 = performance.now();
+    $('sheet').hidden = false; $('sheet').scrollTop = 0;
+    $('sheetBody').innerHTML = `<div class="busy"><div class="spin"></div>${W}×${H} 사진을 측정하는 중 · 띠 4개(왼·가운데·오·기본)</div>`;
+    shotW.onmessage = e => { if (e.data.id !== id) return; render(c, e.data.out, { W, H, iw, ih, src, wall: performance.now() - t0 }); };
+    shotW.postMessage({ id, mode: 'shot', W, H, rgba: buf, bands: Object.fromEntries(Object.entries(BANDS).map(([k, v]) => [k, [v[0], v[1]]])) }, [buf]);
+  }
+
+  // 띠마다 찾은 선을 같은 단끼리 묶기: 가장 많이 찾은 띠를 기준으로 y가 가장 가까운 선 (간격의 40% 안)
+  function alignSteps(bands) {
+    const okb = Object.entries(bands).filter(([, b]) => b.ok);
+    if (!okb.length) return null;
+    const ref = okb.slice().sort((a, b) => b[1].L - a[1].L || (a[0] === 'C' ? -1 : 1))[0][1];
+    const map = {};
+    for (const [k, b] of okb) { map[k] = ref.nose.map((y, i) => {
+        const gap = Math.min(i > 0 ? ref.nose[i - 1] - y : Infinity, i < ref.L - 1 ? y - ref.nose[i + 1] : Infinity);
+        let best = -1, bd = 0.4 * gap; b.nose.forEach((v, j) => { const d = Math.abs(v - y); if (d < bd) { bd = d; best = j; } }); return best; }); }
+    return { ref, map };
+  }
+
+  function render(canvas, out, info) {
+    const body = $('sheetBody'); body.innerHTML = '';
+    const B = out.bands || {};
+    // 사진 + 선
+    const view = document.createElement('canvas'), maxW = 1400, s = Math.min(1, maxW / info.W);
+    view.width = Math.round(info.W * s); view.height = Math.round(info.H * s); view.className = 'shot';
+    const vctx = view.getContext('2d'); vctx.drawImage(canvas, 0, 0, view.width, view.height);
+    for (const k of ['L', 'C', 'R']) if (B[k]) drawLines(vctx, B[k], s, s, Math.max(3, view.width / 160), false);
+    const al = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => B[k]).map(k => [k, B[k]])));
+    if (al) { vctx.font = `600 ${Math.round(view.width / 28)}px system-ui`; vctx.textBaseline = 'middle';
+      let lastY = Infinity; const r0 = view.width / 34;
+      al.ref.nose.forEach((y, i) => { const [x, yy] = unrot(al.ref.W * 0.2, y, al.ref.W, al.ref.H, al.ref.angle);
+        const r = Math.max(view.width / 70, Math.min(r0, (lastY - yy * s) * 0.48)); lastY = yy * s;   // 위쪽 단은 간격이 좁아 번호를 작게
+        vctx.font = `600 ${Math.round(r * 1.2)}px system-ui`;
+        vctx.fillStyle = 'rgba(15,20,23,.85)'; vctx.beginPath(); vctx.arc(x * s, yy * s, r, 0, 7); vctx.fill();
+        vctx.fillStyle = '#fff'; vctx.textAlign = 'center'; vctx.fillText(String(i + 1), x * s, yy * s + 1); }); }
+    body.append(view);
+
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const items = [`${info.src}`, `측정 ${info.W}×${info.H}` + (info.W !== info.iw ? ` (원본 ${info.iw}×${info.ih}에서 줄임)` : ' (원본 크기)'), `계산 ${(out.ms / 1000).toFixed(1)}초`];
+    if (B.C && isFinite(B.C.angle)) items.push(`기울기 보정 ${B.C.angle.toFixed(1)}°`);
+    items.forEach(t => { const sp = document.createElement('span'); sp.textContent = t; meta.append(sp); });
+    body.append(meta);
+
+    if (out.message && !out.bands) { const p = document.createElement('p'); p.textContent = out.message; body.append(p); return; }
+
+    // 단별 표
+    const cols = ['L', 'C', 'R', 'main'];
+    const flagged = [];
+    const v = document.createElement('div'); v.className = 'verdict';
+    if (!al) { v.innerHTML = '<b>선을 찾지 못했습니다</b>'; const sm = document.createElement('small'); sm.textContent = Object.values(B).map(b => b.message).filter(Boolean)[0] || ''; v.append(sm); body.append(v); notes(body, B); return; }
+    const rowsN = al.ref.L, tw = document.createElement('div'); tw.className = 'tbl-wrap';
+    const t = document.createElement('table'); const thead = document.createElement('tr');
+    ['단', ...cols.map(k => BANDS[k][2] + ` (${Math.round(BANDS[k][0] * 100)}~${Math.round(BANDS[k][1] * 100)}%)`)].forEach(h => { const th = document.createElement('th'); th.textContent = h; thead.append(th); });
+    t.append(thead);
+    for (let i = rowsN - 1; i >= 0; i--) {
+      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${i + 1}단`; tr.append(td0);
+      for (const k of cols) { const td = document.createElement('td'), cell = document.createElement('span'); cell.className = 'cell';
+        const b = B[k]; let main = '—', sub = '', tag = '', cls = 'na';
+        if (!b) sub = '';
+        else if (!b.ok) { main = '띠 실패'; }
+        else { const jj = al.map[k] ? al.map[k][i] : -1;
+          if (jj < 0) main = '선 없음';
+          else if (b.vis[jj] === -1) main = '화면 밖';
+          else if (b.vis[jj] === 0) main = '안 보임';
+          else if (!b.law) main = '추세 실패';
+          else if (!isFinite(b.rdev[jj])) main = '경계 없음';
+          else { const pct = b.rdev[jj] * 100, mm = b.rdev[jj] * STD_RISER_MM;
+            cls = mm >= LIMIT_MM ? 'hi' : mm <= -LIMIT_MM ? 'lo' : 'ok';
+            main = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`; sub = `${mm >= 0 ? '+' : ''}${mm.toFixed(1)}mm`; tag = cls === 'hi' ? '높음' : cls === 'lo' ? '낮음' : '정상';
+            if (cls !== 'ok' && k !== 'main') flagged.push(`${i + 1}단 ${BANDS[k][2]} ${cls === 'hi' ? '높음' : '낮음'}`); } }
+        const bb = document.createElement('b'); bb.textContent = main; cell.append(bb);
+        for (const x of [sub, tag]) if (x) { const sm = document.createElement('small'); sm.textContent = x; cell.append(sm); }
+        cell.classList.add(cls); td.append(cell); tr.append(td); }
+      t.append(tr);
+    }
+    tw.append(t);
+    v.innerHTML = '';
+    const vb = document.createElement('b'), vs = document.createElement('small');
+    vb.textContent = flagged.length ? `이상 ${flagged.length}칸: ${flagged.join(', ')}` : '10mm 넘는 단 없음 (잰 칸 기준)';
+    vb.style.color = flagged.length ? 'var(--bad)' : 'var(--ok)';
+    vs.textContent = `같은 계단의 다른 단으로 맞춘 원근 추세 대비 %입니다. mm는 표준 단높이 ${STD_RISER_MM}mm로 환산한 값이고, ±${LIMIT_MM}mm(약 ${(LIMIT_MM / STD_RISER_MM * 100).toFixed(1)}%) 이상이면 높음/낮음입니다.`;
+    v.append(vb, vs); body.append(v, tw);
+    notes(body, B);
+  }
+  function notes(body, B) {
+    const ul = document.createElement('ul'); ul.className = 'notes';
+    const lines = [
+      '측정 코드는 텀프로젝트 코드(base_fn.js · measure.js · features.js) 그대로입니다. 띠 위치만 det.js와 같은 방식으로 바꿔 넣었습니다.',
+      '실시간 미리보기는 속도 때문에 긴 변 640px로 줄여 기본 띠(38~66%)만 측정합니다. 판정은 위에 적힌 크기로 따로 다시 잽니다.',
+      '표의 안 보임 = 위쪽 단이라 챌판 면이 눈높이 위에 가려짐, 화면 밖 = 바닥 선이 사진 밖, 선 없음 = 그 띠에서 이 단의 앞 모서리를 못 찾음, 경계 없음 = 챌판 아래 경계를 못 찾음.',
+      '띠마다 찾은 선은 y가 가장 가까운 것끼리 같은 단으로 묶었습니다(간격의 40% 안). 표의 왼·오는 계단 끝이 아니라 띠 위치입니다.',
+    ];
+    for (const k of ['L', 'C', 'R', 'main']) { const b = B[k]; if (b && !b.ok) lines.push(`${BANDS[k][2]} 띠: ${b.message}`); else if (b && !b.law) lines.push(`${BANDS[k][2]} 띠: 추세 맞추기 실패(오차 5% 초과 또는 잰 단 4개 미만)`); }
+    lines.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
+    body.append(ul);
+  }
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && stream && video.paused) video.play().catch(() => {}); });
+  startCamera();
+})();
+</script>
+
+</body>
+</html>
