@@ -514,24 +514,56 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
     } catch (e) { return noCamera(e && e.name === 'NotAllowedError' ? '카메라 권한이 거부되었습니다. 브라우저 설정에서 허용하거나, 아래 버튼으로 사진을 찍어 올리세요.' : '카메라를 열지 못했습니다 (' + (e && e.name || e) + ').'); }
-    track = stream.getVideoTracks()[0];
-    video.srcObject = stream;
-    await new Promise(r => video.readyState >= 1 ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
-    try { await video.play(); } catch (_) {}
+    await attach(stream);
     $('empty').hidden = true; box.hidden = false; $('legend').hidden = false; $('shutter').disabled = false;
     $('camInfo').textContent = `화면 ${video.videoWidth}×${video.videoHeight}`;
-    try { const caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.torch) $('flash').hidden = false; } catch (_) {}   // 플래시(손전등)를 켤 수 있는 폰에서만 버튼 표시
+    $('flash').hidden = false;
     fitBox(); loop();
     try { await navigator.wakeLock?.request('screen'); } catch (_) {}
   }
-  let torchOn = false;
-  async function setTorch(on) {
-    try { await track.applyConstraints({ advanced: [{ torch: on }] }); torchOn = on; }
-    catch (_) { torchOn = false; setMsg('이 폰에서는 브라우저가 플래시를 켜지 못했습니다.', true); }
-    $('flash').setAttribute('aria-pressed', torchOn); $('flashTxt').textContent = torchOn ? '플래시 켜짐' : '플래시 꺼짐';
-    $('flash').setAttribute('aria-label', torchOn ? '플래시 끄기' : '플래시 켜기');
+  async function attach(st) {
+    stream = st; track = st.getVideoTracks()[0]; video.srcObject = st;
+    await new Promise(r => video.readyState >= 1 ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
+    try { await video.play(); } catch (_) {}
   }
-  $('flash').addEventListener('click', () => setTorch(!torchOn));
+  const hasTorch = t => { try { return !!(t.getCapabilities && t.getCapabilities().torch); } catch (_) { return false; } };
+  // 플래시: ① 지금 렌즈가 손전등을 지원하면 켜고, ② 아니면 플래시 달린 다른 후면 렌즈로 바꿔 보고, ③ 그것도 없으면 찍는 순간 사진 플래시
+  let torchOn = false, photoFlash = false, flashBusy = false;
+  async function findTorchCamera() {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId !== track.getSettings().deviceId);
+    const back = devs.filter(d => !/front|user|전면/i.test(d.label));
+    for (const d of back) {
+      let st = null;
+      try { st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: d.deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } } }); } catch (_) { continue; }
+      if (hasTorch(st.getVideoTracks()[0])) { stream.getTracks().forEach(t => t.stop()); await attach(st); fitBox(); return true; }
+      st.getTracks().forEach(t => t.stop());
+    }
+    return false;
+  }
+  function showFlash(text) {
+    const on = torchOn || photoFlash; $('flash').setAttribute('aria-pressed', on);
+    $('flashTxt').textContent = text || (torchOn ? '플래시 켜짐' : photoFlash ? '찍을 때만 플래시' : '플래시 꺼짐');
+    $('flash').setAttribute('aria-label', on ? '플래시 끄기' : '플래시 켜기');
+  }
+  async function toggleFlash() {
+    if (flashBusy || !track) return; flashBusy = true;
+    try {
+      if (torchOn || photoFlash) {
+        if (torchOn) { try { await track.applyConstraints({ advanced: [{ torch: false }] }); } catch (_) {} }
+        torchOn = photoFlash = false; showFlash(); return;
+      }
+      if (!hasTorch(track)) { showFlash('렌즈 찾는 중…'); await findTorchCamera(); }
+      if (hasTorch(track)) {
+        try { await track.applyConstraints({ advanced: [{ torch: true }] }); torchOn = true; } catch (_) {}
+        if (torchOn) { showFlash(); return; }
+      }
+      if ('ImageCapture' in window) {
+        try { const pc = await new ImageCapture(track).getPhotoCapabilities(); if ((pc.fillLightMode || []).includes('flash')) { photoFlash = true; showFlash(); return; } } catch (_) {}
+      }
+      showFlash('플래시 안 됨'); $('snapLbl').hidden = false;   // 웹에서 못 켜는 폰: 카메라 앱으로 찍기 버튼을 대신 보여 줌
+    } finally { flashBusy = false; }
+  }
+  $('flash').addEventListener('click', toggleFlash);
   function noCamera(text) {
     $('emptyText').textContent = text + ' 아래 [카메라 앱으로 찍기]나 [사진 고르기]로도 같은 판정을 할 수 있습니다.';
     $('empty').querySelector('b').textContent = '실시간 카메라를 쓸 수 없음';
@@ -578,7 +610,7 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
   async function captureFromCamera() {
     let bmp = null, src = '카메라 화면';
     if ('ImageCapture' in window && track) {             // 지원하면 사진 모드(센서 원본 크기)로
-      try { const blob = await new ImageCapture(track).takePhoto(); const b = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      try { const blob = await new ImageCapture(track).takePhoto(photoFlash ? { fillLightMode: 'flash' } : undefined); const b = await createImageBitmap(blob, { imageOrientation: 'from-image' });
         if ((b.width > b.height) === (video.videoWidth > video.videoHeight) && b.width >= video.videoWidth) {
           // 사진 모드는 화면(16:9)보다 넓게(4:3) 찍히므로 미리보기와 같은 비율로 가운데를 잘라 화면에 보이던 범위만 쓴다
           const ar = video.videoWidth / video.videoHeight; let cw = b.width, ch = b.height;
