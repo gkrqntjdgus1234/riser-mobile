@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Riser 모바일 측정</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <meta name="theme-color" content="#0f1417">
+<script src="coi-serviceworker.js"></script>
 <style>
 /* 카메라 앱 구성: 위 상태줄 · 가운데 카메라 화면 · 아래 셔터. 결과는 아래에서 올라오는 시트 */
 :root {
@@ -20,6 +20,7 @@ html, body { height: 100%; margin: 0; }
 :root { padding-top: env(safe-area-inset-top, 0px); box-sizing: border-box; }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+img { max-width: 100%; }
 body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; overflow: hidden; }
 button { font: inherit; color: inherit; }
 button:focus-visible, select:focus-visible, label:focus-within { outline: 2px solid var(--nose); outline-offset: 2px; }
@@ -28,7 +29,7 @@ button:focus-visible, select:focus-visible, label:focus-within { outline: 2px so
 
 .top { padding: 10px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 8px; }
 .title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.title b { font-size: 16px; letter-spacing: .01em; }
+.title b { font-size: 16px; letter-spacing: .01em; white-space: nowrap; }
 .title span { font-family: var(--mono); font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
 .mode { border: 0; background: transparent; border-radius: 9px; padding: 8px 6px; font-size: 14px; color: var(--mute); cursor: pointer; }
@@ -114,22 +115,33 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
 details { border-top: 1px solid var(--line); padding-top: 10px; }
 details summary { cursor: pointer; color: var(--mute); font-size: 14px; padding: 4px 0; }
 details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
+.prog { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin: 14px auto 8px; max-width: 320px; }
+.prog i { display: block; height: 100%; width: 0; background: var(--nose); transition: width .2s; }
+.st { display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.st.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.st.bad { background: color-mix(in srgb, var(--bad) 24%, transparent); color: var(--bad); }
+.st.na { background: color-mix(in srgb, var(--mute) 16%, transparent); color: var(--mute); font-weight: 500; }
+.cell.ref b { color: var(--mute); font-weight: 500; }
+.mini.ref { color: var(--mute); background: color-mix(in srgb, var(--mute) 10%, transparent); }
+.tag { font-size: 11px; color: var(--mute); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; margin-left: 6px; font-weight: 500; }
+.comb .cell small { display: none; }
+.comb .cell { min-width: 0; padding: 4px 5px; }
+.comb .st { font-size: 11.5px; padding: 3px 6px; }
+.comb th, .comb td { padding: 6px 2px; }
 .notes { font-size: 12.5px; color: var(--mute); line-height: 1.6; margin: 0; padding-left: 18px; }
 </style>
 </head>
 <body>
-
-
 <div class="app">
   <header class="top">
-    <div class="title"><b>Riser 모바일 측정</b><span id="speed">카메라 대기</span></div>
+    <div class="title"><b>Riser 측정 <span class="tag">AI v3</span></b><span id="speed">AI 모델 준비 중</span></div>
     <div class="modes"><button class="mode" id="mFront" aria-pressed="true">① 아래서 정면</button><button class="mode" id="mTop" aria-pressed="false">② 위에서 내려다봄</button></div>
     <div class="chips">
       <div class="chip" id="cLines"><small>앞 모서리</small><strong>—</strong></div>
-      <div class="chip" id="cFloor"><small id="cFloorLbl">바닥 선</small><strong>—</strong></div>
+      <div class="chip" id="cJudge"><small id="cJudgeLbl">판정될 단</small><strong>—</strong></div>
       <div class="chip" id="cTilt"><small>기울기</small><strong>—</strong></div>
     </div>
-    <div class="msg" id="msg">아래에서 계단 정면을 비추세요. 맨 아래 바닥 선까지 화면 안에.</div>
+    <div class="msg" id="msg">AI 모델(7.8MB)을 받는 중입니다. 처음 한 번만 오래 걸려요.</div>
   </header>
 
   <main class="stage" id="stage">
@@ -142,7 +154,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
       <span id="emptyText">카메라 권한을 허용해 주세요.</span>
     </div>
     <button class="flash" id="flash" hidden aria-pressed="false" aria-label="플래시 켜기"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="currentColor"/></svg><span id="flashTxt">플래시 꺼짐</span></button>
-    <div class="legend" id="legend" hidden><span><i style="background:var(--nose)"></i>앞 모서리</span><span id="lgBase"><i style="background:var(--base)"></i>챌판 아래 경계</span></div>
+    <div class="legend" id="legend" hidden><span><i style="background:var(--nose)"></i>앞 모서리</span><span id="lgBase"><i style="background:var(--base)"></i>안쪽 모서리</span></div>
   </main>
 
   <footer class="bar">
@@ -153,348 +165,53 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
       <input type="file" id="snap" accept="image/*" capture="environment">
     </div>
     <button class="shutter" id="shutter" aria-label="찍어서 판정" disabled><span></span></button>
-    <div class="side r">
-      <select class="pill" id="res" aria-label="판정 해상도">
-        <option value="1500" selected>판정 1500px</option>
-        <option value="0">판정 원본</option>
-      </select>
-      <span id="camInfo"></span>
-    </div>
+    <div class="side r"><span id="epInfo">계산 장치 확인 중</span><span id="camInfo"></span></div>
   </footer>
 </div>
 
 <section class="sheet" id="sheet" hidden>
   <div class="sheet-in">
-    <div class="sheet-head"><h2 id="sheetTitle">단높이 판정</h2><button class="pill" id="back">다시 찍기</button></div>
+    <div class="sheet-head"><h2 id="sheetTitle">판정</h2><button class="pill" id="back">카메라로</button></div>
     <div id="sheetBody"></div>
   </div>
 </section>
 
-<script type="text/plain" id="core">
-function dominantAngle(gray, W, H) {
-  // 밝기 변화 방향의 분포에서 수평에 가까운(±20도) 긴 선의 대표 기울기를 구한다
-  const st = Math.max(1, Math.round(Math.max(W, H) / 500)), w = Math.floor(W / st), h = Math.floor(H / st);
-  const g = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = gray[(y * st) * W + x * st];
-  const b = blur(g, w, h, 1.0), mag = [], ang = [];
-  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-    const i = y * w + x;
-    const gx = (b[i - w + 1] + 2 * b[i + 1] + b[i + w + 1]) - (b[i - w - 1] + 2 * b[i - 1] + b[i + w - 1]);
-    const gy = (b[i + w - 1] + 2 * b[i + w] + b[i + w + 1]) - (b[i - w - 1] + 2 * b[i - w] + b[i - w + 1]);
-    const m = Math.hypot(gx, gy); if (m < 1e-3) continue;
-    let a = Math.atan2(gy, gx) * 180 / Math.PI - 90;            // 선의 방향 = 기울기 방향에서 90도
-    a = ((a + 90) % 180 + 180) % 180 - 90;
-    if (Math.abs(a) <= 20) { mag.push(m); ang.push(a); }
-  }
-  if (mag.length < 50) return 0;
-  const sorted = Float32Array.from(mag).sort(), thr = sorted[Math.floor(sorted.length * 0.85)];
-  const bins = new Float64Array(81);
-  for (let i = 0; i < mag.length; i++) if (mag[i] >= thr) bins[Math.round((ang[i] + 20) * 2)] += mag[i];
-  let best = 0, bi = 40;
-  for (let i = 1; i < 80; i++) { const v = bins[i - 1] + 2 * bins[i] + bins[i + 1]; if (v > best) { best = v; bi = i; } }
-  const c = bi / 2 - 20; let sw = 0, sa = 0;
-  for (let i = 0; i < mag.length; i++) if (mag[i] >= thr && Math.abs(ang[i] - c) < 2) { sw += mag[i]; sa += mag[i] * ang[i]; }
-  return sw ? sa / sw : 0;
-}
-
-function blur(g, w, h, sigma) {
-  const r = Math.ceil(sigma * 3), k = []; let s = 0;
-  for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); s += v; }
-  for (let i = 0; i < k.length; i++) k[i] /= s;
-  const t = new Float32Array(w * h), o = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0; for (let i = -r; i <= r; i++) { const xx = Math.min(w - 1, Math.max(0, x + i)); a += k[i + r] * g[y * w + xx]; } t[y * w + x] = a; }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0; for (let i = -r; i <= r; i++) { const yy = Math.min(h - 1, Math.max(0, y + i)); a += k[i + r] * t[yy * w + x]; } o[y * w + x] = a; }
-  return o;
-}
-
-function rotateGray(gray, W, H, deg) {
-  if (Math.abs(deg) < 0.01) return gray;
-  const t = deg * Math.PI / 180, a = Math.cos(t), b = Math.sin(t), cx = W / 2, cy = H / 2, o = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const dx = x - cx, dy = y - cy;
-    let sx = a * dx - b * dy + cx, sy = b * dx + a * dy + cy;
-    sx = Math.min(W - 1.001, Math.max(0, sx)); sy = Math.min(H - 1.001, Math.max(0, sy));
-    const x0 = Math.floor(sx), y0 = Math.floor(sy), fx = sx - x0, fy = sy - y0, i = y0 * W + x0;
-    o[y * W + x] = (gray[i] * (1 - fx) + gray[i + 1] * fx) * (1 - fy) + (gray[i + W] * (1 - fx) + gray[i + W + 1] * fx) * fy;
-  }
-  return o;
-}
-
-function findPeaks(a, height, distance) {
-  const pk = [];
-  for (let i = 1; i < a.length - 1; i++) {
-    if (a[i] > a[i - 1]) { let j = i; while (j < a.length - 1 && a[j + 1] === a[i]) j++; if (j < a.length - 1 && a[j + 1] < a[i]) { const p = Math.floor((i + j) / 2); if (a[p] >= height) pk.push(p); } i = j; }
-  }
-  const keep = pk.map(() => true), ord = pk.map((_, i) => i).sort((x, y) => a[pk[y]] - a[pk[x]]);
-  for (const i of ord) { if (!keep[i]) continue; for (let j = 0; j < pk.length; j++) if (j !== i && keep[j] && Math.abs(pk[j] - pk[i]) < distance) keep[j] = false; }
-  return pk.filter((_, i) => keep[i]);
-}
-
-function peaksInStrip(gy, gw, H, x0, x1) {           // gy: 잘라낸 영역의 세로 밝기 변화, gw: 그 영역의 가로
-  const prof = new Float32Array(H), a = new Float32Array(H); let mx = 0;
-  for (let y = 0; y < H; y++) { let s = 0; for (let x = x0; x < x1; x++) s += gy[y * gw + x]; prof[y] = s / (x1 - x0); a[y] = Math.abs(prof[y]); if (a[y] > mx) mx = a[y]; }
-  return findPeaks(a, mx * 0.08, 5).map(p => {
-    let off = 0; if (p >= 1 && p < H - 1) { const d = a[p - 1] - 2 * a[p] + a[p + 1]; off = d !== 0 ? 0.5 * (a[p - 1] - a[p + 1]) / d : 0; }
-    return [p + off, a[p], Math.sign(prof[p])];
-  });
-}
-
-function ransacLines(c, Himg) {
-  const st = c.map(v => v[1]).slice().sort((x, y) => x - y), med = st.length % 2 ? st[(st.length - 1) / 2] : (st[st.length / 2 - 1] + st[st.length / 2]) / 2;
-  const order = c.map((_, i) => i).sort((i, j) => c[j][0] - c[i][0]);
-  const y = order.map(i => c[i][0]), s = order.map(i => Math.min(c[i][1], med * 3) - med), N = y.length;
-  let bestSc = 0, best = null;
-  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
-    const g1 = y[i] - y[j]; if (g1 < 15) continue;
-    for (let k = j + 1; k < N; k++) {
-      const g2 = y[j] - y[k]; if (!(0.5 * g1 < g2 && g2 < 1.3 * g1)) continue;
-      const cc = (y[k] - 2 * y[j] + y[i]) / (2 * (y[j] - y[k])), b = y[i], a = y[j] * cc + y[j] - b;
-      const f = n => (a * n + b) / (cc * n + 1), got = new Map();
-      for (const dir of [1, -1]) for (let n = dir === 1 ? 0 : -1; Math.abs(n) < 40; n += dir) {
-        if (cc * n + 1 <= 0.05) break;
-        const yp = f(n); if (!(yp >= 0 && yp < Himg)) break;
-        const gap = cc * (n + 1) + 1 > 0.05 ? Math.abs(f(n + 1) - yp) : Math.abs(yp - f(n - 1));
-        if (gap < 8) break;
-        let m = 0, dm = Infinity; for (let q = 0; q < N; q++) { const d = Math.abs(y[q] - yp); if (d < dm) { dm = d; m = q; } }
-        if (dm > 0.15 * gap) break;
-        got.set(n, m);
-      }
-      let sc = 0; for (const m of got.values()) sc += s[m];
-      if (sc > bestSc) { bestSc = sc; best = [...got.keys()].sort((p, q) => p - q).map(n => order[got.get(n)]); }
-    }
-  }
-  return best;
-}
-
-function simplexMin(cost, A, b) {                    // min cost·x, A x = b, x >= 0. 마지막 m개 열 중 부호에 맞는 여유변수가 초기 기저
-  const m = A.length, n = cost.length, T = A.map((r, i) => r.concat([b[i]])), basis = new Array(m);
-  for (let i = 0; i < m; i++) { if (T[i][n] < 0) for (let j = 0; j <= n; j++) T[i][j] = -T[i][j]; }
-  for (let i = 0; i < m; i++) { let f = -1; for (let j = n - 1; j >= 0 && f < 0; j--) { if (Math.abs(T[i][j] - 1) < 1e-12) { let ok = true; for (let r = 0; r < m; r++) if (r !== i && Math.abs(T[r][j]) > 1e-12) ok = false; if (ok) f = j; } } basis[i] = f; }
-  for (let it = 0; it < 5000; it++) {
-    let e = -1;
-    for (let j = 0; j < n && e < 0; j++) { if (basis.includes(j)) continue; let rc = cost[j]; for (let i = 0; i < m; i++) rc -= cost[basis[i]] * T[i][j]; if (rc < -1e-9) e = j; }
-    if (e < 0) break;
-    let l = -1, br = Infinity;
-    for (let i = 0; i < m; i++) if (T[i][e] > 1e-12) { const r = T[i][n] / T[i][e]; if (r < br - 1e-12 || (Math.abs(r - br) <= 1e-12 && basis[i] < basis[l])) { br = r; l = i; } }
-    if (l < 0) return null;
-    const pv = T[l][e]; for (let j = 0; j <= n; j++) T[l][j] /= pv;
-    for (let i = 0; i < m; i++) if (i !== l) { const f = T[i][e]; if (f !== 0) for (let j = 0; j <= n; j++) T[i][j] -= f * T[l][j]; }
-    basis[l] = e;
-  }
-  const x = new Array(n).fill(0); for (let i = 0; i < m; i++) x[basis[i]] = T[i][n];
-  return x;
-}
-
-function gapDeviation(p) {                           // 창마다 교차비−4/3 = (2e_a − 4e_b + 2e_c)/9. |e| 합이 최소인 해(대부분의 단은 정상이라는 가정)
-  const n = p.length, G = n - 1; if (n < 4) return { e: new Array(G).fill(NaN), cr: [] };
-  const A = [], d = [];
-  for (let w = 0; w < n - 3; w++) { const q = p.slice(w, w + 4), cr = (q[2] - q[0]) * (q[3] - q[1]) / ((q[2] - q[1]) * (q[3] - q[0])); const r = new Array(G).fill(0); r[w] = 2 / 9; r[w + 1] = -4 / 9; r[w + 2] = 2 / 9; A.push(r); d.push(cr - 4 / 3); }
-  const m = d.length, lam = 20, cost = [], Aeq = [];
-  for (let i = 0; i < 2 * G; i++) cost.push(1); for (let i = 0; i < 2 * m; i++) cost.push(lam);
-  for (let i = 0; i < m; i++) { const row = A[i].concat(A[i].map(v => -v)); for (let j = 0; j < m; j++) row.push(i === j ? 1 : 0); for (let j = 0; j < m; j++) row.push(i === j ? -1 : 0); Aeq.push(row); }
-  const x = simplexMin(cost, Aeq, d), e = [];
-  for (let i = 0; i < G; i++) e.push(x ? x[i] - x[G + i] : 0);
-  return { e, cr: d.map(v => v + 4 / 3) };
-}
-
-// 기준 묶음을 바꿔가며 종합: 연속한 선 K개를 기준으로 원근 식을 맞추고 나머지 간격을 예측, 간격마다 기준별 편차의 중앙값
-function solve3(M, v) { const A = M.map((r, i) => r.concat([v[i]])); for (let c = 0; c < 3; c++) { let p = c; for (let r = c + 1; r < 3; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r; [A[c], A[p]] = [A[p], A[c]]; if (Math.abs(A[c][c]) < 1e-12) return null; for (let r = 0; r < 3; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k < 4; k++) A[r][k] -= f * A[c][k]; } } return [A[0][3] / A[0][0], A[1][3] / A[1][1], A[2][3] / A[2][2]]; }
-function fitProj(p, i0, K) {                         // y(n) = (a n + b) / (c n + 1), 선형 최소제곱
-  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
-  for (let n = i0; n < i0 + K; n++) { const r = [n - i0, 1, -(n - i0) * p[n]]; for (let a = 0; a < 3; a++) { v[a] += r[a] * p[n]; for (let b = 0; b < 3; b++) M[a][b] += r[a] * r[b]; } }
-  const s = solve3(M, v); if (!s) return null; return n => { const t = n - i0, d = s[2] * t + 1; return d > 0.02 ? (s[0] * t + s[1]) / d : NaN; };
-}
-function voteDeviation(p, K, mode) {
-  K = K || 4; const L = p.length, G = L - 1, rows = [];
-  for (let i0 = 0; i0 + K <= L; i0++) { const f = fitProj(p, i0, K); const row = new Array(G).fill(NaN); if (f) for (let k = 0; k < G; k++) { const g = f(k + 1) - f(k), m = p[k + 1] - p[k]; if (isFinite(g) && Math.abs(g) > 2 && Math.sign(g) === Math.sign(m)) row[k] = m / g - 1; } rows.push({ start: i0, e: row }); }
-  const med = a => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : NaN; };
-  const e = [], agree = [], votes = [];
-  for (let k = 0; k < G; k++) { const col = rows.filter(r => mode === 'all' || k < r.start || k >= r.start + K - 1).map(r => r.e[k]).filter(isFinite); const m = med(col); e.push(m); votes.push(col.length);
-    const lab = v => v > 0.03 ? 1 : v < -0.03 ? -1 : 0; agree.push(col.length ? col.filter(v => lab(v) === lab(m)).length / col.length : 0); }
-  return { e, rows, agree, votes, K };
-}
-
-function combinedDeviation(p) {                      // 가운데 간격은 교차비 묶음 종합, 양 끝 간격은 기준을 바꿔가며 본 결과의 중앙값
-  const lp = gapDeviation(p), vt = voteDeviation(p, 4, 'all'), G = p.length - 1, e = lp.e.slice();
-  if (G >= 3) { if (isFinite(vt.e[0])) e[0] = vt.e[0]; if (isFinite(vt.e[G - 1])) e[G - 1] = vt.e[G - 1]; }
-  return { e, lp: lp.e, vote: vt, cr: lp.cr };
-}
-
-
-// ── 측정: 사진 → 앞 모서리 선(7줄) + 챌판 아래 경계(안쪽 모서리·바닥 선) ──
-const med = a => { const s = a.filter(isFinite).sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : NaN; };
-function fitABC(p) {                                 // y(n) = (a n + b)/(c n + 1) 의 a, b, c
-  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
-  for (let n = 0; n < p.length; n++) { if (!isFinite(p[n])) continue; const r = [n, 1, -n * p[n]]; for (let a = 0; a < 3; a++) { v[a] += r[a] * p[n]; for (let b = 0; b < 3; b++) M[a][b] += r[a] * r[b]; } }
-  return solve3(M, v);
-}
-function measure(gray0, W, H, X0, X1) { X0 = X0 ?? 0.38; X1 = X1 ?? 0.66;
-  const angle = dominantAngle(gray0, W, H), gray = rotateGray(gray0, W, H, angle);
-  const xs = []; for (let i = 0; i < 8; i++) xs.push(X0 + (X1 - X0) * i / 7);
-  const cx0 = Math.max(0, Math.floor(W * xs[0]) - 8), cx1 = Math.min(W, Math.floor(W * xs[7]) + 8), gw = cx1 - cx0;
-  const crop = new Float32Array(gw * H); for (let y = 0; y < H; y++) for (let x = 0; x < gw; x++) crop[y * gw + x] = gray[y * W + cx0 + x];
-  const g = blur(crop, gw, H, 1.5), gy = new Float32Array(gw * H);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < gw - 1; x++) { const i = y * gw + x; gy[i] = (g[i + gw - 1] + 2 * g[i + gw] + g[i + gw + 1]) - (g[i - gw - 1] + 2 * g[i - gw] + g[i - gw + 1]); }
-  const strips = []; for (let i = 0; i < 7; i++) strips.push([Math.floor(W * xs[i]), Math.floor(W * xs[i + 1])]);
-  const cand = strips.map(s => peaksInStrip(gy, gw, H, s[0] - cx0, s[1] - cx0));
-  const fail = msg => ({ ok: false, angle, message: msg, strips, W, H });
-  const cover = pk => { let cov = 1; for (const ord of [[2, 1, 0], [4, 5, 6]]) { let y = pk[0]; for (const si of ord) { let bd = 7, by = null; for (const c of cand[si]) if (c[2] === pk[2] && Math.abs(c[0] - y) < bd) { bd = Math.abs(c[0] - y); by = c[0]; } if (by === null) break; y = by; cov++; } } return cov >= 5; };
-  let mid = cand[3].filter(cover);
-  if (mid.length < 4) return fail('계단 모서리 선을 4개 이상 찾지 못했습니다');
-  let sel = ransacLines(mid, H);
-  if (!sel || sel.length < 4) return fail('간격이 규칙적인 모서리 선을 4개 이상 찾지 못했습니다');
-  // 같은 종류의 선으로 맞추기: 세기로 가중한 밝기 방향이 한쪽으로 70% 이상이면 그 방향의 선만으로 다시 고른다
-  let wp = 0, wn = 0; for (const i of sel) { if (mid[i][2] > 0) wp += mid[i][1]; else wn += mid[i][1]; }
-  const maj = wp >= wn ? 1 : -1, purity = Math.max(wp, wn) / (wp + wn);
-  if (purity >= 0.7 && purity < 1) { const m2 = mid.filter(p => p[2] === maj), s2 = m2.length >= 4 ? ransacLines(m2, H) : null; if (s2 && s2.length >= Math.max(4, sel.length - 2)) { mid = m2; sel = s2; } }
-  let base = sel.map(i => mid[i]); const L = base.length;
-  let mixed = false;
-  if (purity < 0.7) {                                // 띠 종류가 섞인 계단: 선 묶음의 맨 아래 강한 가장자리(챌판이 시작하는 곳)로 통일
-    mixed = true; const ys = base.map(b => b[0]);
-    base = base.map((b, li) => { const gp = Math.min(li ? ys[li - 1] - ys[li] : Infinity, li < L - 1 ? ys[li] - ys[li + 1] : Infinity), w = 0.16 * gp;
-      const near = cand[3].filter(c => Math.abs(c[0] - b[0]) <= w), top = Math.max(...near.map(c => c[1]));
-      const low = near.filter(c => c[0] > b[0] && c[1] >= 0.35 * top).sort((x, y) => y[0] - x[0])[0]; return low || b; });
-  }
-  const gaps = base.map((b, li) => Math.min(...base.filter((_, j) => j !== li).map(o => Math.abs(o[0] - b[0]))));
-  const P = Array.from({ length: 7 }, () => new Array(L).fill(NaN)); P[3] = base.map(b => b[0]);
-  const S = Array.from({ length: 7 }, () => new Array(L).fill(NaN)); S[3] = base.map(b => b[1]);
-  for (const ord of [[2, 1, 0], [4, 5, 6]]) for (const si of ord) { const prev = si < 3 ? P[si + 1] : P[si - 1]; for (let li = 0; li < L; li++) { if (isNaN(prev[li])) continue;
-      if (mixed) { let bd = Math.max(3, 0.06 * gaps[li]); for (const c of cand[si]) if (c[2] === base[li][2] && Math.abs(c[0] - prev[li]) < bd) { bd = Math.abs(c[0] - prev[li]); P[si][li] = c[0]; S[si][li] = c[1]; } }   // 섞인 계단은 가장 가까운 같은 방향 선
-      else { let bs = -1; for (const c of cand[si]) if (c[2] === base[li][2] && Math.abs(c[0] - prev[li]) < 0.2 * gaps[li] && c[1] > bs) { bs = c[1]; P[si][li] = c[0]; S[si][li] = c[1]; } } } }
-  const nose = []; for (let li = 0; li < L; li++) nose.push(med(P.map(r => r[li])));
-  // 챌판 아래 경계: 챌판 높이(px)는 깊이에 반비례 → r(l) = ρ/(1 + c·l). ρ 하나로 모든 단을 동시에 맞춘다
-  const abc = fitABC(nose), c0 = abc && abc[2] > 0.01 ? abc[2] : 0.1;
-  const E = strips.map(s => { const a = new Float32Array(H); for (let y = 0; y < H; y++) { let t = 0; for (let x = s[0] - cx0; x < s[1] - cx0; x++) t += gy[y * gw + x]; a[y] = Math.abs(t / (s[1] - s[0])); } return a; });
-  const at = (a, y) => { if (!(y >= 1 && y < H - 2)) return NaN; const i = Math.floor(y), f = y - i; return a[i] * (1 - f) + a[i + 1] * f; };
-  const cap = 3 * med(base.map(b => b[1])), g0 = nose[0] - nose[1], nmin = Math.max(4, Math.ceil(0.4 * (L - 1)));
-  const evid = (rho, c) => { let s = 0, n = 0;
-    for (let l = 1; l < L; l++) { const rl = rho / (1 + c * l), gp = nose[l - 1] - nose[l]; if (rl > gp / 1.3 || rl < 0.12 * gp) continue; let v = 0, m = 0;   // 아래쪽 선 가까이는 그 선의 띠와 헷갈리므로 보지 않는다
-      for (let si = 0; si < 7; si++) { if (isNaN(P[si][l])) continue; const y = P[si][l] + rl, e = Math.max(at(E[si], y - 1), at(E[si], y), at(E[si], y + 1)); if (isFinite(e)) { v += Math.min(e, cap); m++; } }
-      if (m) { s += v / m; n++; } }
-    return { rho, c, score: n ? s / n : 0, n }; };
-  const peaks = [];
-  for (const c of [0.8, 0.9, 1, 1.1, 1.25].map(k => k * c0)) { const a = []; for (let rho = 0.12 * g0; rho < 1.5 * g0; rho += 0.5) a.push(evid(rho, c));
-    const sm = a.map((o, i) => { let t = 0, m = 0; for (let j = Math.max(0, i - 3); j <= Math.min(a.length - 1, i + 3); j++) if (a[j].n === o.n) { t += a[j].score; m++; } return t / m; });
-    for (let i = 1; i < a.length - 1; i++) if (a[i].n >= nmin && sm[i] >= sm[i - 1] && sm[i] > sm[i + 1]) peaks.push({ rho: a[i].rho, c, score: sm[i], n: a[i].n }); }
-  let rho = NaN, cc = c0, innerScore = 0;
-  if (peaks.length) { const top = Math.max(...peaks.map(o => o.score)), okp = peaks.filter(o => o.score >= 0.4 * top), far = Math.max(...okp.map(o => o.rho));
-    // 강한 경계 중 가장 아래쪽(ρ가 큰) 것이 챌판 면이 끝나는 곳. 비슷한 ρ끼리는 점수가 높은 쪽
-    const best = okp.filter(o => o.rho >= 0.9 * far).sort((x, y) => y.score - x.score)[0];
-    rho = best.rho; cc = best.c; innerScore = best.score / (med(base.map(b => b[1])) || 1); }
-  const Q = Array.from({ length: 7 }, () => new Array(L).fill(NaN)), vis = new Array(L).fill(0);   // vis: 1=보임, 0=가려짐(눈높이 위), -1=화면 밖
-  const refine = winK => { for (const q of Q) q.fill(NaN);
-    for (let l = 0; l < L; l++) { const rl = rho / (1 + cc * l), gp = l ? nose[l - 1] - nose[l] : Infinity;
-      if (l === 0 && nose[0] + rl > H - 4) { vis[l] = -1; continue; }
-      if (l > 0 && rl > gp / 1.3) { vis[l] = 0; continue; }
-      vis[l] = 1; const win = Math.max(3, winK * rl);
-      for (let si = 0; si < 7; si++) { if (isNaN(P[si][l])) continue; const y = P[si][l] + rl, lo = P[si][l] + 0.3 * rl, hi = l && isFinite(P[si][l - 1]) ? P[si][l - 1] - 0.3 * rl : H - 3;   // 위쪽 선과 아래쪽 선 근처는 제외
-        let bs = -1; for (const cd of cand[si]) if (Math.abs(cd[0] - y) <= win && cd[0] > lo && cd[0] < hi && cd[1] > bs) { bs = cd[1]; Q[si][l] = cd[0]; } } } };
-  if (isFinite(rho)) { refine(0.2);
-    // 찾은 챌판 높이로 ρ, c를 다시 맞춘 뒤(1/r 은 단 번호에 대해 직선) 좁은 창으로 한 번 더
-    const pts = []; for (let l = 0; l < L; l++) { const r = med(Q.map((q, s) => q[l] - P[s][l])); if (isFinite(r) && r > 2) pts.push([l, 1 / r]); }
-    if (pts.length >= 4) { const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) sl.push((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0])); const b1 = med(sl), b0 = med(pts.map(p => p[1] - b1 * p[0]));
-      if (b0 > 0 && b1 > 0) { rho = 1 / b0; cc = b1 / b0; refine(0.2); } } }
-  return { ok: true, angle, strips, W, H, L, P, S, nose, sign: base.map(b => b[2]), maj, purity, mixed, strength: base.map(b => b[1]), c: cc, c0, rho, innerScore, Q, vis };
-}
-
-// ── 피처: 측정값(선 위치) → 단마다 숫자 9개. 19개 → 12개(겹침·어려움) → 9개(빼도 숫자 시험·그림 시험 모두 그대로인 3개를 뺌) ──
-const LIMIT_MM = 10;                                 // 판정 기준: 나머지 단(중앙값)보다 10mm 이상 높거나 낮음
-const FEATS = [
-  { k: 'g_dev', g: 'gap',   name: '간격편차' },          { k: 'cr_a', g: 'gap',   name: '교차비(위 칸)' },
-  { k: 'cr_b',  g: 'gap',   name: '교차비(가운데 칸)' }, { k: 'cr_c', g: 'gap',   name: '교차비(아래 칸)' },
-  { k: 'r_dev', g: 'riser', name: '챌판높이비' },        { k: 'r_ok', g: 'riser', name: '챌판 측정됨' },
-  { k: 'str',   g: 'line',  name: '선 세기' },           { k: 'pure', g: 'line',  name: '선 종류 순도' },
-  { k: 'g_px',  g: 'place', name: '간격 픽셀 크기' } ];
-const GROUPS = { gap: '앞 모서리 간격', riser: '챌판 면', line: '선 상태', place: '단의 위치' };
-// 아래 x에는 모델에 넣지 않는 값(g_noise, same, end)도 남겨 둔다. 화면에서 보류 이유를 설명할 때 쓴다
-const LABELS = ['높음', '낮음', '측정오류'];
-const sd = a => { const v = a.filter(isFinite); if (v.length < 2) return 0; const m = v.reduce((s, x) => s + x, 0) / v.length; return Math.sqrt(v.reduce((s, x) => s + (x - m) ** 2, 0) / v.length); };
-function riserLaw(rm) {                              // 챌판 픽셀 높이의 역수는 단 번호에 대해 직선. 튀는 단에 덜 끌리도록 기울기들의 중앙값으로 맞춘다
-  const pts = []; rm.forEach((r, l) => { if (isFinite(r) && r > 2) pts.push([l, 1 / r]); });
-  if (pts.length < 4) return null;
-  const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) sl.push((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0]));
-  const b1 = med(sl), b0 = med(pts.map(p => p[1] - b1 * p[0])); if (!(b0 > 0) || b0 + b1 * pts[pts.length - 1][0] <= 0) return null;
-  const hat = l => 1 / (b0 + b1 * l), mad = med(pts.map(p => Math.abs(1 / p[1] / hat(p[0]) - 1)));
-  return mad <= 0.05 ? { hat, mad, n: pts.length } : null;
-}
-function featurize(m) {
-  const L = m.L, G = L - 1, rows = m.P.filter(r => !r.some(isNaN)), E = rows.map(r => combinedDeviation(r).e);
-  const nose = m.nose, full = combinedDeviation(nose), cr = full.cr.map(v => v - 4 / 3);
-  const rS = m.Q.map((q, s) => q.map((v, l) => v - m.P[s][l])), rm = []; for (let l = 0; l < L; l++) rm.push(m.vis[l] === 1 ? med(rS.map(r => r[l])) : NaN);
-  const law = riserLaw(rm), ms = med(m.strength) || 1, steps = [];
-  for (let l = 0; l < L; l++) {
-    const k = l - 1, hasG = l >= 1, hasR = !!law && isFinite(rm[l]) && rS.filter(r => isFinite(r[l])).length >= 3;
-    if (!hasG && !hasR) { steps.push({ l, x: null, why: m.vis[l] === -1 ? '바닥 선이 화면 밖' : '바닥 선을 찾지 못함' }); continue; }
-    const col = hasG ? E.map(r => r[k]) : [], gp = hasG ? nose[k] - nose[l] : NaN, rh = law ? law.hat(l) : NaN;
-    const x = {
-      g_dev: hasG ? (col.length ? med(col) : full.e[k]) : 0,
-      cr_a: hasG && k - 2 >= 0 ? cr[k - 2] : 0, cr_b: hasG && k - 1 >= 0 && k - 1 < cr.length ? cr[k - 1] : 0, cr_c: hasG && k < cr.length ? cr[k] : 0,
-      r_dev: hasR ? rm[l] / rh - 1 : 0, r_ok: hasR ? 1 : 0,
-      g_noise: hasG ? sd(col) : 0, str: Math.min(2, Math.min(m.strength[l], hasG ? m.strength[k] : Infinity) / ms),
-      same: (m.sign[l] === m.maj && (!hasG || m.sign[k] === m.maj)) ? 1 : 0, pure: m.purity,
-      g_px: hasG ? gp / 100 : 0, end: (l <= 1 || l === L - 1) ? 1 : 0 };
-    steps.push({ l, x, hasG, hasR, vis: m.vis[l], gapPx: gp, rPx: rm[l] });
-  }
-  return { steps, law, cr: full.cr, refs: full.vote };
-}
-const vec = x => FEATS.map(f => x[f.k]);
-</script>
 <script>
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const LIVE_LONG = 640;               // 실시간 미리보기는 긴 변 640px로 줄여 기본 띠(38~66%)만 측정
-  const STD_RISER_MM = 160;            // % → mm 환산에 쓰는 표준 단높이 (사진만으로는 mm를 알 수 없음)
-  const LIMIT_MM = 10;                 // 판정 기준 10mm
-  const STD_TREAD_MM = 295;            // 디딤폭 % → mm 환산 (10mm ≈ 3.4%)
-  let MODE = 'front';                  // front = ① 아래에서 정면(단높이), top = ② 위에서 내려다봄(디딤폭)
-  const BANDS = { L: [0.29, 0.37, '왼'], C: [0.46, 0.54, '가운데'], R: [0.58, 0.66, '오'], main: [0.38, 0.66, '기본'] };
+  const LIM = 0.09, STD = 160, MIN_R = 0.03, MAX_SIDE = 4032;
+  const POS = [['L', '왼', .15], ['C', '가운데', .5], ['R', '오', .85]], TOP_SIDE = { L: 'R', C: 'C', R: 'L' };
+  const COL = { '정상': '#2fd17f', '이상': '#ff5a4f', '확인 안 됨': '#9aa7b0' };
+  const yat = (l, x) => l[1] + (l[3] - l[1]) * (x - l[0]) / ((l[2] - l[0]) || 1);   // l = [x0, y0, x1, y1]
+  const keysOf = o => Object.keys(o || {}).map(Number).sort((a, b) => a - b);
+  let MODE = 'front', ready = false, EP = '';
 
-  // ── 측정 코드를 Web Worker로 ─────────────────────────────
-  const workerSrc = $('core').textContent + `
-const toGray = (rgba, W, H) => { const g = new Float32Array(W * H), d = new Uint8ClampedArray(rgba);
-  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 19595 + d[j + 1] * 38470 + d[j + 2] * 7471 + 0x8000) >> 16;   // PIL convert('L')과 같은 식
-  return g; };
-const pick = r => ({ ok: r.ok, message: r.message, angle: r.angle, strips: r.strips, W: r.W, H: r.H, L: r.L, P: r.P, Q: r.Q, vis: r.vis, nose: r.nose });
-self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = performance.now(); let out;
-  try {
-    const g = toGray(rgba, W, H);
-    if (mode === 'live') out = pick(measure(g, W, H));
-    else { out = { bands: {} };
-      for (const [k, [a, b]] of Object.entries(bands)) { const r = measure(g, W, H, a, b);
-        if (!r.ok) { out.bands[k] = pick(r); continue; }
-        const rS = r.Q.map((q, s) => q.map((v, l) => v - r.P[s][l])), rm = [];
-        for (let l = 0; l < r.L; l++) rm.push(r.vis[l] === 1 && rS.filter(x => isFinite(x[l])).length >= 3 ? med(rS.map(x => x[l])) : NaN);
-        const law = riserLaw(rm);
-        out.bands[k] = Object.assign(pick(r), { X: [a, b], rm, law: law ? { mad: law.mad, n: law.n } : null, rdev: rm.map((v, l) => law && isFinite(v) ? v / law.hat(l) - 1 : NaN) });
-        const gaps = []; for (let i = 0; i < r.nose.length - 1; i++) gaps.push(r.nose[i] - r.nose[i + 1]);          // tread_top.js와 같은 계산
-        const tl = riserLaw(gaps), gd = combinedDeviation(r.nose);
-        Object.assign(out.bands[k], { gaps, tlaw: tl ? { mad: tl.mad, n: tl.n } : null, tdev: gaps.map((g, l) => tl ? g / tl.hat(l) - 1 : NaN), gdev: gd.e }); } }
-  } catch (err) { out = { ok: false, message: '계산 오류: ' + (err && err.message || err) }; }
-  out.ms = performance.now() - t0; self.postMessage({ id, out }); };`;
-  const workerURL = URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }));
-  const liveW = new Worker(workerURL), shotW = new Worker(workerURL);
-
-  // ── 상태 표시 ──────────────────────────────────────────
+  // ── AI 워커 ────────────────────────────────────────
+  const worker = new Worker('worker.js');
   const chip = (el, s, text) => { el.dataset.s = s || ''; el.querySelector('strong').textContent = text; };
   const setMsg = (t, bad) => { const m = $('msg'); m.textContent = t; m.classList.toggle('bad', !!bad); };
+  let shotCb = null;
+  worker.onmessage = e => {
+    const m = e.data;
+    if (m.type === 'load') { $('speed').textContent = `AI 모델 받는 중 ${Math.round(m.got / m.total * 100)}%`; }
+    else if (m.type === 'ready') {
+      ready = true; EP = m.ep === 'GPU' ? 'GPU' : `CPU ${m.threads}스레드`;
+      $('epInfo').textContent = `계산: ${EP}`; $('speed').textContent = 'AI 준비됨';
+      if (stream) { $('shutter').disabled = false; setMsg(MODE === 'top' ? '계단 위에서 아래를 내려다보며 찍으세요.' : '아래에서 계단 정면을 비추세요.'); } else setMsg('사진을 찍어 올리면 판정합니다.');
+    }
+    else if (m.type === 'live') onLive(m);
+    else if (m.type === 'prog' || m.type === 'shot') { if (shotCb) shotCb(m); }
+    else if (m.type === 'error') {
+      if (m.where === 'live') { liveBusy = false; return; }
+      if (m.where === 'init') { setMsg('AI 모델을 불러오지 못했습니다: ' + m.message, true); $('speed').textContent = 'AI 오류'; return; }
+      if (shotCb) shotCb(m);
+    }
+  };
+  const QS = new URLSearchParams(location.search);   // 시험용: ?threads=2, ?gpu=0
+  worker.postMessage({ type: 'init', threads: +QS.get('threads') || 0, noGpu: QS.get('gpu') === '0' });
 
-  // 회전된 좌표(측정 코드 안) → 원래 사진 좌표. rotateGray와 같은 식
-  const unrot = (x, y, W, H, deg) => { const t = deg * Math.PI / 180, a = Math.cos(t), b = Math.sin(t), dx = x - W / 2, dy = y - H / 2;
-    return [a * dx - b * dy + W / 2, b * dx + a * dy + H / 2]; };
-
-  function drawLines(ctx, r, sx, sy, lw, showStrips, noseOnly) {
-    if (showStrips && r.strips) { ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--strip');
-      const a = r.strips[0][0], b = r.strips[r.strips.length - 1][1]; ctx.fillRect(a * sx, 0, (b - a) * sx, r.H * sy); }
-    if (!r.ok) return;
-    const seg = (si, y, color) => { if (!isFinite(y)) return; const [x0, x1] = r.strips[si];
-      const p = unrot(x0, y, r.W, r.H, r.angle), q = unrot(x1, y, r.W, r.H, r.angle);
-      ctx.strokeStyle = color; ctx.beginPath(); ctx.moveTo(p[0] * sx, p[1] * sy); ctx.lineTo(q[0] * sx, q[1] * sy); ctx.stroke(); };
-    ctx.lineWidth = lw; ctx.lineCap = 'round';
-    for (let si = 0; si < 7; si++) for (let l = 0; l < r.L; l++) { seg(si, r.P[si][l], '#3d9bff'); if (!noseOnly) seg(si, r.Q[si][l], '#2fd17f'); }
-  }
-
-  // ── 카메라 ─────────────────────────────────────────────
+  // ── 카메라 ─────────────────────────────────────────
   const video = $('video'), ov = $('ov'), box = $('box'), stage = $('stage');
   let stream = null, track = null, liveBusy = false, frames = [], lastLive = null, paused = false;
   const grab = document.createElement('canvas'), gctx = grab.getContext('2d', { willReadFrequently: true });
@@ -508,31 +225,35 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     redrawLive();
   }
   addEventListener('resize', fitBox);
-
-  async function startCamera() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return noCamera('이 페이지에서는 브라우저가 카메라를 열어 주지 않습니다 (HTTPS 주소에서 열어야 함).');
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-    } catch (e) { return noCamera(e && e.name === 'NotAllowedError' ? '카메라 권한이 거부되었습니다. 브라우저 설정에서 허용하거나, 아래 버튼으로 사진을 찍어 올리세요.' : '카메라를 열지 못했습니다 (' + (e && e.name || e) + ').'); }
-    await attach(stream);
-    $('empty').hidden = true; box.hidden = false; $('legend').hidden = false; $('shutter').disabled = false;
-    $('camInfo').textContent = `화면 ${video.videoWidth}×${video.videoHeight}`;
-    $('flash').hidden = false;
-    fitBox(); loop();
-    try { await navigator.wakeLock?.request('screen'); } catch (_) {}
-  }
   async function attach(st) {
     stream = st; track = st.getVideoTracks()[0]; video.srcObject = st;
     await new Promise(r => video.readyState >= 1 ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
     try { await video.play(); } catch (_) {}
   }
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return noCamera('이 페이지에서는 브라우저가 카메라를 열어 주지 않습니다 (HTTPS 주소에서 열어야 함).');
+    let st;
+    try { st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+    catch (e) { return noCamera(e && e.name === 'NotAllowedError' ? '카메라 권한이 거부되었습니다. 브라우저 설정에서 허용하거나, 아래 버튼으로 사진을 찍어 올리세요.' : '카메라를 열지 못했습니다 (' + (e && e.name || e) + ').'); }
+    await attach(st);
+    $('empty').hidden = true; box.hidden = false; $('legend').hidden = false; $('flash').hidden = false;
+    if (ready) $('shutter').disabled = false;
+    $('camInfo').textContent = `화면 ${video.videoWidth}×${video.videoHeight}`;
+    fitBox(); loop();
+    try { await navigator.wakeLock?.request('screen'); } catch (_) {}
+  }
+  function noCamera(text) {
+    $('emptyText').textContent = text + ' 아래 [카메라 앱으로 찍기]나 [사진 고르기]로도 같은 판정을 할 수 있습니다.';
+    $('empty').querySelector('b').textContent = '실시간 카메라를 쓸 수 없음';
+    $('snapLbl').hidden = false; $('speed').textContent = ready ? 'AI 준비됨' : $('speed').textContent;
+  }
+
+  // 플래시: 지금 렌즈 손전등 → 플래시 달린 다른 후면 렌즈 → 찍을 때만 플래시 → 안 되면 카메라 앱 버튼
   const hasTorch = t => { try { return !!(t.getCapabilities && t.getCapabilities().torch); } catch (_) { return false; } };
-  // 플래시: ① 지금 렌즈가 손전등을 지원하면 켜고, ② 아니면 플래시 달린 다른 후면 렌즈로 바꿔 보고, ③ 그것도 없으면 찍는 순간 사진 플래시
   let torchOn = false, photoFlash = false, flashBusy = false;
   async function findTorchCamera() {
     const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId !== track.getSettings().deviceId);
-    const back = devs.filter(d => !/front|user|전면/i.test(d.label));
-    for (const d of back) {
+    for (const d of devs.filter(d => !/front|user|전면/i.test(d.label))) {
       let st = null;
       try { st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: d.deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } } }); } catch (_) { continue; }
       if (hasTorch(st.getVideoTracks()[0])) { stream.getTracks().forEach(t => t.stop()); await attach(st); fitBox(); return true; }
@@ -545,71 +266,59 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
     $('flashTxt').textContent = text || (torchOn ? '플래시 켜짐' : photoFlash ? '찍을 때만 플래시' : '플래시 꺼짐');
     $('flash').setAttribute('aria-label', on ? '플래시 끄기' : '플래시 켜기');
   }
-  async function toggleFlash() {
+  $('flash').addEventListener('click', async () => {
     if (flashBusy || !track) return; flashBusy = true;
     try {
-      if (torchOn || photoFlash) {
-        if (torchOn) { try { await track.applyConstraints({ advanced: [{ torch: false }] }); } catch (_) {} }
-        torchOn = photoFlash = false; showFlash(); return;
-      }
+      if (torchOn || photoFlash) { if (torchOn) { try { await track.applyConstraints({ advanced: [{ torch: false }] }); } catch (_) {} } torchOn = photoFlash = false; showFlash(); return; }
       if (!hasTorch(track)) { showFlash('렌즈 찾는 중…'); await findTorchCamera(); }
-      if (hasTorch(track)) {
-        try { await track.applyConstraints({ advanced: [{ torch: true }] }); torchOn = true; } catch (_) {}
-        if (torchOn) { showFlash(); return; }
-      }
-      if ('ImageCapture' in window) {
-        try { const pc = await new ImageCapture(track).getPhotoCapabilities(); if ((pc.fillLightMode || []).includes('flash')) { photoFlash = true; showFlash(); return; } } catch (_) {}
-      }
-      showFlash('플래시 안 됨'); $('snapLbl').hidden = false;   // 웹에서 못 켜는 폰: 카메라 앱으로 찍기 버튼을 대신 보여 줌
+      if (hasTorch(track)) { try { await track.applyConstraints({ advanced: [{ torch: true }] }); torchOn = true; } catch (_) {} if (torchOn) { showFlash(); return; } }
+      if ('ImageCapture' in window) { try { const pc = await new ImageCapture(track).getPhotoCapabilities(); if ((pc.fillLightMode || []).includes('flash')) { photoFlash = true; showFlash(); return; } } catch (_) {} }
+      showFlash('플래시 안 됨'); $('snapLbl').hidden = false;
     } finally { flashBusy = false; }
-  }
-  $('flash').addEventListener('click', toggleFlash);
-  function noCamera(text) {
-    $('emptyText').textContent = text + ' 아래 [카메라 앱으로 찍기]나 [사진 고르기]로도 같은 판정을 할 수 있습니다.';
-    $('empty').querySelector('b').textContent = '실시간 카메라를 쓸 수 없음';
-    $('snapLbl').hidden = false; $('speed').textContent = '실시간 꺼짐';
-    setMsg('사진을 찍어 올리면 판정합니다.');
-  }
+  });
 
+  // ── 실시간 미리보기: 화면을 512 한 장으로 AI 에 넣어 선만 그림 (판정은 셔터로) ──
   function loop() {
-    if (paused || liveBusy || !video.videoWidth) { requestAnimationFrame(loop); return; }
-    const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, LIVE_LONG / Math.max(vw, vh));
-    const W = Math.round(vw * k), H = Math.round(vh * k);
-    grab.width = W; grab.height = H; gctx.drawImage(video, 0, 0, W, H);
-    const buf = gctx.getImageData(0, 0, W, H).data.buffer;
-    liveBusy = true; liveW.postMessage({ id: 'live', mode: 'live', W, H, rgba: buf }, [buf]);
+    if (!paused && ready && !liveBusy && video.videoWidth && !document.hidden) {
+      const vw = video.videoWidth, vh = video.videoHeight, k = 512 / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k);
+      grab.width = w; grab.height = h; gctx.drawImage(video, 0, 0, w, h);
+      const buf = gctx.getImageData(0, 0, w, h).data.buffer;
+      liveBusy = true; worker.postMessage({ type: 'live', rgba: buf, w, h, W: vw, H: vh }, [buf]);
+    }
     requestAnimationFrame(loop);
   }
-  liveW.onmessage = e => {
-    liveBusy = false; const r = e.data.out, now = performance.now();
-    frames.push(now); frames = frames.filter(t => now - t < 2000);
-    $('speed').textContent = `${(frames.length / 2).toFixed(1)}회/초 · ${Math.round(r.ms)}ms · ${r.W || '?'}px폭`;
-    lastLive = r; showChecks(r); redrawLive();
-  };
-  function showChecks(r) {
-    const L = r.ok ? r.L : 0;
-    chip($('cLines'), L >= 4 ? 'ok' : 'bad', r.ok ? `${L}개` : '4개 미만');
-    if (MODE === 'top') chip($('cFloor'), L >= 5 ? 'ok' : L ? 'warn' : '', r.ok ? `${Math.max(0, L - 1)}칸` : '—');
-    else if (r.ok) { const v = r.vis[0]; chip($('cFloor'), v === -1 ? 'bad' : v === 1 ? 'ok' : 'warn', v === -1 ? '화면 밖' : v === 1 ? '화면 안' : '못 찾음'); }
-    else chip($('cFloor'), '', '—');
-    const ang = r.angle;
-    if (isFinite(ang)) chip($('cTilt'), Math.abs(ang) <= 3 ? 'ok' : Math.abs(ang) <= 10 ? 'warn' : 'bad', `${ang >= 0 ? '+' : ''}${ang.toFixed(1)}°`);
-    if (!r.ok) setMsg(r.message || '선을 찾지 못했습니다', true);
-    else if (MODE === 'top') setMsg('준비됨. 계단 위에서 내려다보며 앞 모서리가 화면 가운데를 가로지르게 찍으세요.');
-    else if (r.vis[0] === -1) setMsg('맨 아래 바닥 선이 화면 밖입니다. 조금 뒤로 물러나세요.', true);
-    else setMsg('준비됨. 셔터를 누르면 화면에 보이는 범위를 판정합니다.');
+  function onLive(r) {
+    liveBusy = false; if (paused) return;
+    const now = performance.now(); frames.push(now); frames = frames.filter(t => now - t < 3000);
+    $('speed').textContent = `미리보기 ${(frames.length / 3).toFixed(1)}회/초 · ${Math.round(r.ms)}ms`;
+    lastLive = r; redrawLive();
+    chip($('cLines'), r.nNose >= 4 ? 'ok' : 'bad', `${r.nNose}개`);
+    if (MODE === 'top') chip($('cJudge'), r.nNose >= 5 ? 'ok' : r.nNose ? 'warn' : 'bad', `${Math.max(0, r.nNose - 1)}칸`);
+    else chip($('cJudge'), r.judgeable >= 4 ? 'ok' : r.judgeable ? 'warn' : 'bad', `약 ${r.judgeable}단`);
+    if (isFinite(r.tilt)) chip($('cTilt'), Math.abs(r.tilt) <= 3 ? 'ok' : Math.abs(r.tilt) <= 10 ? 'warn' : 'bad', `${r.tilt >= 0 ? '+' : ''}${r.tilt.toFixed(1)}°`);
+    if (r.nNose < 4) setMsg('계단 앞 모서리가 4개 이상 화면에 들어오게 비추세요.', true);
+    else if (MODE === 'front' && r.judgeable < 3) setMsg('계단이 작게 찍힙니다. 한두 걸음 다가가세요.', true);
+    else setMsg(MODE === 'top' ? '준비됨. 셔터를 누르면 앞 모서리를 정밀하게 찾습니다.' : '준비됨. 셔터를 누르면 원본 크기로 정밀하게 판정합니다.');
   }
   function redrawLive() {
     const ctx = ov.getContext('2d'); ctx.clearRect(0, 0, ov.width, ov.height);
-    if (!lastLive || !lastLive.W) return;
-    const dpr = ov.width / box.clientWidth;
-    drawLines(ctx, lastLive, ov.width / lastLive.W, ov.height / lastLive.H, 3 * dpr, true, MODE === 'top');
+    const r = lastLive; if (!r) return;
+    const sx = ov.width / r.W, sy = ov.height / r.H, dpr = ov.width / (box.clientWidth || 1);
+    ctx.lineCap = 'round';
+    if (MODE === 'front') { ctx.strokeStyle = '#2fd17f'; ctx.lineWidth = 2 * dpr; for (const l of r.inner) { ctx.beginPath(); ctx.moveTo(l[0] * sx, l[1] * sy); ctx.lineTo(l[2] * sx, l[3] * sy); ctx.stroke(); } }
+    ctx.lineWidth = 3 * dpr; ctx.font = `600 ${12 * dpr}px system-ui`; ctx.textBaseline = 'middle';
+    for (const [s, l] of Object.entries(r.noses)) {
+      ctx.strokeStyle = '#3d9bff'; ctx.beginPath(); ctx.moveTo(l[0] * sx, l[1] * sy); ctx.lineTo(l[2] * sx, l[3] * sy); ctx.stroke();
+      const x = Math.max(22 * dpr, l[0] * sx - 4 * dpr), y = l[1] * sy; ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.arc(x - 8 * dpr, y, 9 * dpr, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(MODE === 'top' ? '' + s : s, x - 8 * dpr, y + 0.5);
+    }
   }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && stream && video.paused) video.play().catch(() => {}); });
 
-  // ── 찍어서 판정 ────────────────────────────────────────
+  // ── 찍기 ────────────────────────────────────────────
   async function captureFromCamera() {
     let bmp = null, src = '카메라 화면';
-    if ('ImageCapture' in window && track) {             // 지원하면 사진 모드(센서 원본 크기)로
+    if ('ImageCapture' in window && track) {
       try { const blob = await new ImageCapture(track).takePhoto(photoFlash ? { fillLightMode: 'flash' } : undefined); const b = await createImageBitmap(blob, { imageOrientation: 'from-image' });
         if ((b.width > b.height) === (video.videoWidth > video.videoHeight) && b.width >= video.videoWidth) {
           // 사진 모드는 화면(16:9)보다 넓게(4:3) 찍히므로 미리보기와 같은 비율로 가운데를 잘라 화면에 보이던 범위만 쓴다
@@ -617,309 +326,214 @@ self.onmessage = e => { const { id, mode, W, H, rgba, bands } = e.data, t0 = per
           if (cw / ch > ar) cw = Math.round(ch * ar); else ch = Math.round(cw / ar);
           const c = document.createElement('canvas'); c.width = cw; c.height = ch;
           c.getContext('2d').drawImage(b, (b.width - cw) / 2, (b.height - ch) / 2, cw, ch, 0, 0, cw, ch);
-          bmp = c; src = `사진 모드 ${b.width}×${b.height} → 화면 범위만`; } } catch (_) {}
+          bmp = c; src = `사진 모드 ${b.width}×${b.height} → 화면 범위`; } } catch (_) {}
     }
-    if (torchOn) { try { await track.applyConstraints({ advanced: [{ torch: true }] }); } catch (_) {} }   // 사진 모드가 플래시를 끄는 폰이 있어 다시 켬
+    if (torchOn) { try { await track.applyConstraints({ advanced: [{ torch: true }] }); } catch (_) {} }
     if (!bmp) { const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0); bmp = c; }
     return { img: bmp, src };
   }
   async function fromFile(file) {
     const b = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
-    if (!b) { alertSheet('이 사진을 열지 못했습니다. JPG나 PNG로 다시 골라 주세요.'); return; }
+    if (!b) { showSheet('사진을 열지 못함'); $('sheetBody').textContent = '이 사진을 열지 못했습니다. JPG나 PNG로 다시 골라 주세요.'; return; }
     judge(b, '고른 사진');
   }
   $('pick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) fromFile(f); });
   $('snap').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) fromFile(f); });
-  $('shutter').addEventListener('click', async () => { $('shutter').disabled = true; try { const { img, src } = await captureFromCamera(); judge(img, src); } finally { $('shutter').disabled = false; } });
+  $('shutter').addEventListener('click', async () => { if (!ready) return; $('shutter').disabled = true; try { const { img, src } = await captureFromCamera(); judge(img, src); } finally { $('shutter').disabled = false; } });
   $('back').addEventListener('click', () => { $('sheet').hidden = true; paused = false; });
-
-  function alertSheet(text) { $('sheet').hidden = false; $('sheetBody').innerHTML = ''; const p = document.createElement('p'); p.textContent = text; $('sheetBody').append(p); }
+  function showSheet(title) { $('sheet').hidden = false; $('sheet').scrollTop = 0; $('sheetTitle').textContent = title; $('sheetBody').innerHTML = ''; }
 
   let shotSeq = 0;
   function judge(img, src) {
+    if (!ready) { showSheet('AI 준비 중'); $('sheetBody').textContent = 'AI 모델을 아직 받는 중입니다. 잠시 뒤 다시 눌러 주세요.'; return; }
     paused = true;
-    const lim = +$('res').value, iw = img.width, ih = img.height, k = lim ? Math.min(1, lim / Math.max(iw, ih)) : 1;
-    const W = Math.round(iw * k), H = Math.round(ih * k);
+    const iw = img.width, ih = img.height, k = Math.min(1, MAX_SIDE / Math.max(iw, ih)), W = Math.round(iw * k), H = Math.round(ih * k);
     const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d', { willReadFrequently: true });
-    cx.drawImage(img, 0, 0, W, H);
-    const buf = cx.getImageData(0, 0, W, H).data.buffer, id = ++shotSeq, t0 = performance.now(), mode = MODE;
-    $('sheetTitle').textContent = mode === 'top' ? '② 위에서 찍은 사진 측정 중' : '① 정면 사진 측정 중';
-    $('sheet').hidden = false; $('sheet').scrollTop = 0;
-    $('sheetBody').innerHTML = `<div class="busy"><div class="spin"></div>${W}×${H} 사진을 측정하는 중 · 띠 4개(왼·가운데·오·기본)</div>`;
-    shotW.onmessage = e => { if (e.data.id !== id) return; afterShot(mode, c, e.data.out, { W, H, iw, ih, src, mode, wall: performance.now() - t0 }); };
-    shotW.postMessage({ id, mode: 'shot', W, H, rgba: buf, bands: Object.fromEntries(Object.entries(BANDS).map(([k, v]) => [k, [v[0], v[1]]])) }, [buf]);
+    cx.imageSmoothingQuality = 'high'; cx.drawImage(img, 0, 0, W, H);
+    const buf = cx.getImageData(0, 0, W, H).data.buffer, id = ++shotSeq, mode = MODE, t0 = performance.now();
+    showSheet(mode === 'top' ? '② 위 사진 분석 중' : '① 정면 사진 분석 중');
+    const busy = document.createElement('div'); busy.className = 'busy';
+    busy.innerHTML = '<div class="spin"></div><div class="bt"></div><div class="prog"><i></i></div><small></small>';
+    busy.querySelector('.bt').textContent = `AI가 계단 선을 찾는 중 (${W}×${H}, 크기 3가지)`;
+    busy.querySelector('small').textContent = `계산: ${EP}`;
+    $('sheetBody').append(busy);
+    shotCb = m => {
+      if (m.id !== id) return;
+      if (m.type === 'prog') { busy.querySelector('.prog i').style.width = (m.d / m.n * 100) + '%'; busy.querySelector('small').textContent = `조각 ${m.d}/${m.n} · 크기 ${m.T} · ${((performance.now() - t0) / 1000).toFixed(0)}초 · ${EP}`; return; }
+      shotCb = null;
+      if (m.type === 'error') { $('sheetBody').innerHTML = ''; const p = document.createElement('p'); p.textContent = '계산 중 오류: ' + m.message; $('sheetBody').append(p); return; }
+      afterShot(mode, { c, out: m, src, W, H, iw, ih, wall: performance.now() - t0 });
+    };
+    worker.postMessage({ type: 'shot', id, mode, rgba: buf, W, H }, [buf]);
   }
 
-  // 띠마다 찾은 선을 같은 단끼리 묶기: 가장 많이 찾은 띠를 기준으로 y가 가장 가까운 선 (간격의 40% 안)
-  function alignSteps(bands) {
-    const okb = Object.entries(bands).filter(([, b]) => b.ok);
-    if (!okb.length) return null;
-    // 단 번호 기준: 실시간과 같은 기본 띠 → 가운데 띠 → 선이 가장 많은 띠 순 (가짜 선이 많은 띠가 기준이 되지 않게)
-    const pref = ['main', 'C', 'R', 'L'], ref = okb.slice().sort((a, b) => pref.indexOf(a[0]) - pref.indexOf(b[0]))[0][1];
-    const map = {};
-    for (const [k, b] of okb) { map[k] = ref.nose.map((y, i) => {
-        const gap = Math.min(i > 0 ? ref.nose[i - 1] - y : Infinity, i < ref.L - 1 ? y - ref.nose[i + 1] : Infinity);
-        let best = -1, bd = 0.4 * gap; b.nose.forEach((v, j) => { const d = Math.abs(v - y); if (d < bd) { bd = d; best = j; } }); return best; }); }
-    return { ref, map };
+  // ── 결과 그리기 ─────────────────────────────────────
+  function drawShot(sh, opt) {
+    const { c, out, W, H } = sh, view = document.createElement('canvas'), s = Math.min(1, 1400 / W);
+    view.width = Math.round(W * s); view.height = Math.round(H * s); view.className = 'shot';
+    const g = view.getContext('2d'); g.drawImage(c, 0, 0, view.width, view.height);
+    const fs = Math.max(13, Math.round(0.022 * view.width)); g.lineCap = 'round'; g.textBaseline = 'middle';
+    for (const k of keysOf(out.noses)) {
+      const l = out.noses[k], st = out.steps ? out.steps[k] : null, col = st ? COL[st] : '#3d9bff';
+      g.strokeStyle = col; g.lineWidth = Math.max(3, fs / 5); g.beginPath(); g.moveTo(l[0] * s, l[1] * s); g.lineTo(l[2] * s, l[3] * s); g.stroke();
+      const label = opt.label(k), y = l[1] * s;
+      g.font = `600 ${fs}px system-ui`; const tw = g.measureText(label).width;
+      g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect(Math.max(2, l[0] * s - tw - 12), y - fs * 0.62, tw + 8, fs * 1.24);
+      g.fillStyle = col; g.textAlign = 'left'; g.fillText(label, Math.max(6, l[0] * s - tw - 8), y);
+      if (out.cells) for (const [p, , t] of POS) {
+        const cc = out.cells[`${k}${p}`], b = out.borders[k]; if (!cc || !b) continue;
+        const xx = b[0] + t * (b[1] - b[0]), yy = yat(l, xx) + cc.rfrac * H * 0.5, txt = `${cc.pct >= 0 ? '+' : ''}${(cc.pct * 100).toFixed(0)}%`;
+        g.font = `600 ${Math.round(fs * 0.85)}px system-ui`; const w2 = g.measureText(txt).width;
+        g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(xx * s - w2 / 2 - 4, yy * s - fs * 0.5, w2 + 8, fs);
+        g.fillStyle = !cc.ok ? '#9aa7b0' : Math.abs(cc.pct) >= LIM ? '#ff5a4f' : '#fff'; g.textAlign = 'center'; g.fillText(txt, xx * s, yy * s);
+      }
+    }
+    return view;
   }
-
-  // 사진 위에 띠별 선과 번호를 그린 캔버스. marks: 'nose' = 앞 모서리마다, 'gap' = 앞 모서리 사이 칸마다. labelOf(i) = 표시할 번호
-  function drawShot(canvas, B, info, marks, labelOf) {
-    const view = document.createElement('canvas'), maxW = 1400, s = Math.min(1, maxW / info.W);
-    view.width = Math.round(info.W * s); view.height = Math.round(info.H * s); view.className = 'shot';
-    const vctx = view.getContext('2d'); vctx.drawImage(canvas, 0, 0, view.width, view.height);
-    for (const k of ['L', 'C', 'R']) if (B[k]) drawLines(vctx, B[k], s, s, Math.max(3, view.width / 160), false, info.mode === 'top');
-    const al = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => B[k]).map(k => [k, B[k]])));
-    if (al) { vctx.textBaseline = 'middle';
-      let lastY = Infinity; const r0 = view.width / 34;
-      const ys = marks === 'gap' ? al.ref.nose.slice(0, -1).map((y, i) => (y + al.ref.nose[i + 1]) / 2) : al.ref.nose;
-      ys.forEach((y, i) => { const [x, yy] = unrot(al.ref.W * 0.2, y, al.ref.W, al.ref.H, al.ref.angle);
-        const r = Math.max(view.width / 70, Math.min(r0, (lastY - yy * s) * 0.48)); lastY = yy * s;   // 위쪽 단은 간격이 좁아 번호를 작게
-        vctx.font = `600 ${Math.round(r * (String(labelOf(i)).length > 2 ? 0.9 : 1.2))}px system-ui`;
-        vctx.fillStyle = 'rgba(15,20,23,.85)'; vctx.beginPath(); vctx.arc(x * s, yy * s, r, 0, 7); vctx.fill();
-        vctx.fillStyle = '#fff'; vctx.textAlign = 'center'; vctx.fillText(String(labelOf(i)), x * s, yy * s + 1); }); }
-    return { view, al };
+  function metaLine(sh) {
+    const d = document.createElement('div'); d.className = 'meta';
+    [sh.src, `측정 ${sh.W}×${sh.H}` + (sh.W !== sh.iw ? ` (원본 ${sh.iw}×${sh.ih})` : ''), `AI 계산 ${(sh.out.ms / 1000).toFixed(1)}초`, `계산 ${sh.out.ep === 'GPU' ? 'GPU' : 'CPU ' + sh.out.threads + '스레드'}`]
+      .forEach(t => { const sp = document.createElement('span'); sp.textContent = t; d.append(sp); });
+    return d;
   }
-
-  function render(canvas, out, info, body) {
-    body = body || $('sheetBody'); body.innerHTML = '';
-    const B = out.bands || {};
-    const { view, al } = drawShot(canvas, B, info, info.mode === 'top' ? 'gap' : 'nose', i => info.mode === 'top' ? `위${i + 1}` : i + 1);
-    body.append(view);
-
-    const meta = document.createElement('div'); meta.className = 'meta';
-    const items = [`${info.src}`, `측정 ${info.W}×${info.H}` + (info.W !== info.iw ? ` (원본 ${info.iw}×${info.ih}에서 줄임)` : ' (원본 크기)'), `계산 ${(out.ms / 1000).toFixed(1)}초`];
-    if (B.C && isFinite(B.C.angle)) items.push(`기울기 보정 ${B.C.angle.toFixed(1)}°`);
-    items.forEach(t => { const sp = document.createElement('span'); sp.textContent = t; meta.append(sp); });
-    body.append(meta);
-
-    if (out.message && !out.bands) { const p = document.createElement('p'); p.textContent = out.message; body.append(p); return; }
-    if (info.mode === 'top') return renderTop(body, B, al);
-
-    // 단별 표
-    const cols = ['L', 'C', 'R', 'main'];
-    const flagged = [];
+  const stBadge = st => { const b = document.createElement('span'); b.className = 'st ' + (st === '정상' ? 'ok' : st === '이상' ? 'bad' : 'na'); b.textContent = st; return b; };
+  function frontCell(out, k, p) {
+    const c = out.cells && out.cells[`${k}${p}`], cell = document.createElement('span'); cell.className = 'cell';
+    const b = document.createElement('b'), sm = document.createElement('small');
+    if (!c) { b.textContent = '—'; cell.classList.add('na'); }
+    else { const v = Math.abs(c.pct) < 5e-4 ? 0 : c.pct; b.textContent = `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`; const mm = Math.round(c.mm) || 0; sm.textContent = c.ok ? `${mm > 0 ? '+' : ''}${mm}mm` : '작게 찍힘';
+      cell.classList.add(!c.ok ? 'na' : Math.abs(c.pct) >= LIM ? 'hi' : 'ok'); }
+    cell.append(b); if (sm.textContent) cell.append(sm); return cell;
+  }
+  function verdictFront(out) {
     const v = document.createElement('div'); v.className = 'verdict';
-    if (!al) { v.innerHTML = '<b>선을 찾지 못했습니다</b>'; const sm = document.createElement('small'); sm.textContent = Object.values(B).map(b => b.message).filter(Boolean)[0] || ''; v.append(sm); body.append(v); notes(body, B); return; }
-    const rowsN = al.ref.L, tw = document.createElement('div'); tw.className = 'tbl-wrap';
-    const t = document.createElement('table'); const thead = document.createElement('tr');
-    ['단', ...cols.map(k => BANDS[k][2] + ` (${Math.round(BANDS[k][0] * 100)}~${Math.round(BANDS[k][1] * 100)}%)`)].forEach(h => { const th = document.createElement('th'); th.textContent = h; thead.append(th); });
-    t.append(thead);
-    for (let i = rowsN - 1; i >= 0; i--) {
-      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${i + 1}단`; tr.append(td0);
-      for (const k of cols) { const td = document.createElement('td'), cell = document.createElement('span'); cell.className = 'cell';
-        const b = B[k]; let main = '—', sub = '', tag = '', cls = 'na';
-        if (!b) sub = '';
-        else if (!b.ok) { main = '띠 실패'; }
-        else { const jj = al.map[k] ? al.map[k][i] : -1;
-          if (jj < 0) main = '선 없음';
-          else if (b.vis[jj] === -1) main = '화면 밖';
-          else if (b.vis[jj] === 0) main = '안 보임';
-          else if (!b.law) main = '추세 실패';
-          else if (!isFinite(b.rdev[jj])) main = '경계 없음';
-          else { const pct = b.rdev[jj] * 100, mm = b.rdev[jj] * STD_RISER_MM;
-            cls = mm >= LIMIT_MM ? 'hi' : mm <= -LIMIT_MM ? 'lo' : 'ok';
-            main = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`; sub = `${mm >= 0 ? '+' : ''}${mm.toFixed(1)}mm`; tag = cls === 'hi' ? '높음' : cls === 'lo' ? '낮음' : '정상';
-            if (cls !== 'ok' && k !== 'main') flagged.push(`${i + 1}단 ${BANDS[k][2]} ${cls === 'hi' ? '높음' : '낮음'}`); } }
-        const bb = document.createElement('b'); bb.textContent = main; cell.append(bb);
-        for (const x of [sub, tag]) if (x) { const sm = document.createElement('small'); sm.textContent = x; cell.append(sm); }
-        cell.classList.add(cls); td.append(cell); tr.append(td); }
-      t.append(tr);
-    }
-    tw.append(t);
-    v.innerHTML = '';
-    const vb = document.createElement('b'), vs = document.createElement('small');
-    vb.textContent = flagged.length ? `이상 ${flagged.length}칸: ${flagged.join(', ')}` : '10mm 넘는 단 없음 (잰 칸 기준)';
-    vb.style.color = flagged.length ? 'var(--bad)' : 'var(--ok)';
-    vs.textContent = `같은 계단의 다른 단으로 맞춘 원근 추세 대비 %입니다. mm는 표준 단높이 ${STD_RISER_MM}mm로 환산한 값이고, ±${LIMIT_MM}mm(약 ${(LIMIT_MM / STD_RISER_MM * 100).toFixed(1)}%) 이상이면 높음/낮음입니다.`;
-    v.append(vb, vs); body.append(v, tw);
-    notes(body, B);
+    const ks = keysOf(out.steps), bad = ks.filter(k => out.steps[k] === '이상'), ok = ks.filter(k => out.steps[k] === '정상'), na = ks.filter(k => out.steps[k] === '확인 안 됨');
+    const b = document.createElement('b'), s1 = document.createElement('small'), s2 = document.createElement('small');
+    if (!ks.length) { b.textContent = '계단 앞 모서리를 찾지 못했습니다'; b.style.color = 'var(--bad)'; s1.textContent = '앞 모서리가 4개 이상 보이게, 계단이 화면을 채우게 다시 찍어 보세요.'; v.append(b, s1); return v; }
+    b.textContent = bad.length ? `이상 ${bad.length}단: ${bad.map(k => k + '단').join(', ')}` : ok.length ? `판정한 ${ok.length}단 모두 정상` : '판정할 수 있는 단이 없음';
+    b.style.color = bad.length ? 'var(--bad)' : ok.length ? 'var(--ok)' : 'var(--mute)';
+    s1.textContent = `단 ${ks.length}개 중 판정 ${ok.length + bad.length}단` + (na.length ? `, 확인 안 됨 ${na.length}단(${na.map(k => k + '단').join('·')}) — 사진에 작게 찍혀서 판정하지 않음. 위쪽 단은 한 칸 더 올라가서 찍으세요.` : '');
+    s2.textContent = `같은 계단의 다른 단으로 맞춘 원근 추세 대비 %입니다. ±${LIM * 100}% 이상이면 이상 (단높이 160mm면 ${(LIM * STD).toFixed(1)}mm).`;
+    v.append(b, s1, s2); return v;
   }
-  // ② 위에서 찍은 사진: 이웃 앞 모서리 간격(디딤판 한 칸)마다 간격편차(base_fn.js combinedDeviation)
-  function renderTop(body, B, al) {
-    const cols = ['L', 'C', 'R', 'main'], flagged = [], v = document.createElement('div'); v.className = 'verdict';
-    if (!al || al.ref.L < 2) { const b = document.createElement('b'); b.textContent = '선을 찾지 못했습니다'; v.append(b); body.append(v); notes(body, B, true); return; }
-    const t = document.createElement('table'), thead = document.createElement('tr'), tw = document.createElement('div'); tw.className = 'tbl-wrap';
-    ['칸', ...cols.map(k => BANDS[k][2] + ` (${Math.round(BANDS[k][0] * 100)}~${Math.round(BANDS[k][1] * 100)}%)`)].forEach(h => { const th = document.createElement('th'); th.textContent = h; thead.append(th); });
-    t.append(thead);
-    for (let i = 0; i < al.ref.L - 1; i++) {
-      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `위 ${i + 1}`; tr.append(td0);
-      for (const k of cols) { const td = document.createElement('td'), cell = document.createElement('span'); cell.className = 'cell';
-        const b = B[k]; let main = '—', sub = '', tag = '', cls = 'na';
-        if (b && !b.ok) main = '띠 실패';
-        else if (b) { const j = al.map[k] ? al.map[k][i] : -1, j2 = al.map[k] ? al.map[k][i + 1] : -1;
-          if (j < 0 || j2 !== j + 1) main = '선 없음';
-          else if (!isFinite(b.gdev[j])) main = '계산 안 됨';
-          else { const pct = b.gdev[j] * 100, mm = b.gdev[j] * STD_TREAD_MM;
-            cls = mm >= LIMIT_MM ? 'hi' : mm <= -LIMIT_MM ? 'lo' : 'ok';
-            main = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`; sub = `${mm >= 0 ? '+' : ''}${mm.toFixed(1)}mm`; tag = cls === 'hi' ? '깊음' : cls === 'lo' ? '얕음' : '정상';
-            if (cls !== 'ok' && k !== 'main') flagged.push(`위 ${i + 1}칸 ${BANDS[k][2]} ${tag}`); } }
-        const bb = document.createElement('b'); bb.textContent = main; cell.append(bb);
-        for (const x of [sub, tag]) if (x) { const sm = document.createElement('small'); sm.textContent = x; cell.append(sm); }
-        cell.classList.add(cls); td.append(cell); tr.append(td); }
-      t.append(tr);
+  function tableFront(out, offset = 0) {
+    const tw = document.createElement('div'); tw.className = 'tbl-wrap'; const t = document.createElement('table'), hr = document.createElement('tr');
+    ['단', ...POS.map(p => p[1]), '판정'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
+    for (const k of keysOf(out.steps).reverse()) {
+      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${k + offset}단`; tr.append(td0);
+      for (const [p] of POS) { const td = document.createElement('td'); td.append(frontCell(out, k, p)); tr.append(td); }
+      const tv = document.createElement('td'); tv.append(stBadge(out.steps[k])); tr.append(tv); t.append(tr);
     }
-    tw.append(t);
-    const vb = document.createElement('b'), vs = document.createElement('small');
-    vb.textContent = flagged.length ? `이상 ${flagged.length}칸: ${flagged.join(', ')}` : '10mm 넘는 칸 없음 (잰 칸 기준)';
-    vb.style.color = flagged.length ? 'var(--bad)' : 'var(--ok)';
-    vs.textContent = `이웃한 앞 모서리 사이 간격을 다른 칸으로 맞춘 원근 예측과 비교한 간격편차(%)입니다. mm는 표준 디딤폭 ${STD_TREAD_MM}mm로 환산했고, ±${LIMIT_MM}mm(약 ${(LIMIT_MM / STD_TREAD_MM * 100).toFixed(1)}%) 이상이면 깊음/얕음입니다.`;
-    v.append(vb, vs); body.append(v, tw); notes(body, B, true);
+    tw.append(t); return tw;
   }
-  function notes(body, B, top) {
-    if (top) { const ul = document.createElement('ul'); ul.className = 'notes';
-      const lines = [
-        '아직 설계한 디딤폭비(앞 모서리 ~ 디딤판 안쪽 경계)는 코드에 없습니다. 안쪽 경계가 위 단 앞 모서리에 가려 따로 안 보이기 때문입니다. 그래서 이웃 앞 모서리 간격으로 봅니다.',
-        '위에서 본 앞 모서리 간격에는 디딤폭과 챌판 높이가 섞여 있습니다. 실내 계단에서 줄자와 비교했을 때 평균 차이 약 3%p였습니다(인계 문서 7-4).',
-        '칸 번호는 사진 아래쪽(가까운 쪽, 계단 위쪽)부터 셉니다. 위에서 내려다본 사진의 왼쪽은 실제 오른쪽입니다.',
-        '측정 코드는 텀프로젝트 코드 그대로이고, 간격편차는 base_fn.js의 combinedDeviation입니다.' ];
-      for (const k of ['L', 'C', 'R', 'main']) { const b = B[k]; if (b && !b.ok) lines.push(`${BANDS[k][2]} 띠: ${b.message}`);
-        else if (b) lines.push(`${BANDS[k][2]} 띠: 디딤폭 추세식(tread_top.js 방식) ${b.tlaw ? '통과, 오차 ' + (b.tlaw.mad * 100).toFixed(1) + '%' : '실패(오차 5% 초과)'}`); }
-      lines.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
-      body.append(ul); return; }
+  function notesFront(out) {
     const ul = document.createElement('ul'); ul.className = 'notes';
-    const lines = [
-      '측정 코드는 텀프로젝트 코드(base_fn.js · measure.js · features.js) 그대로입니다. 띠 위치만 det.js와 같은 방식으로 바꿔 넣었습니다.',
-      '실시간 미리보기는 속도 때문에 긴 변 640px로 줄여 기본 띠(38~66%)만 측정합니다. 판정은 위에 적힌 크기로 따로 다시 잽니다.',
-      '표의 안 보임 = 위쪽 단이라 챌판 면이 눈높이 위에 가려짐, 화면 밖 = 바닥 선이 사진 밖, 선 없음 = 그 띠에서 이 단의 앞 모서리를 못 찾음, 경계 없음 = 챌판 아래 경계를 못 찾음.',
-      '띠마다 찾은 선은 y가 가장 가까운 것끼리 같은 단으로 묶었습니다(간격의 40% 안). 표의 왼·오는 계단 끝이 아니라 띠 위치입니다.',
-    ];
-    for (const k of ['L', 'C', 'R', 'main']) { const b = B[k]; if (b && !b.ok) lines.push(`${BANDS[k][2]} 띠: ${b.message}`); else if (b && !b.law) lines.push(`${BANDS[k][2]} 띠: 추세 맞추기 실패(오차 5% 초과 또는 잰 단 4개 미만)`); }
-    lines.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
-    body.append(ul);
+    const L = ['선 찾기는 학습한 AI(line_cnn v3), 판정은 계산입니다. PC용 파이프라인(riser_v3.py)과 같은 계산을 그대로 옮겼고, 줄자 계단 사진 2장에서 PC와 결과가 똑같이 나오는 것을 확인했습니다.',
+      '사진을 긴 변 960·1088·1216 세 가지로 줄여 512 조각으로 AI에 넣고, 세 크기의 중앙값으로 판정합니다.',
+      '단 번호는 아래부터 자동으로 매깁니다. 맨 아래 간격이 그 위 간격보다 작으면 그 줄은 바닥 선으로 보고 번호에서 뺍니다.' + (out.floorDropped ? ' (이 사진에서 뺌)' : ''),
+      '챌판이 사진 높이의 3%보다 작게 찍힌 칸은 판정하지 않습니다(확인 안 됨).',
+      '시험 결과: 줄자 계단 정면 2장 36칸 평균 4.3mm, 정상 단 오탐 0. 가상 계단에서 18mm 이상 다른 단은 8단 중 6단을 잡았고, 14~18mm는 대부분 놓쳤습니다. 실제 계단에서 이상 단을 잡는지는 아직 확인하지 않았습니다.'];
+    L.forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); }); return ul;
+  }
+  function topCell(out, k, p) {
+    const c = out.tread && out.tread[`${k}${p}`], cell = document.createElement('span'); cell.className = 'cell ref'; const b = document.createElement('b');
+    const v = c ? (Math.abs(c.pct) < 5e-4 ? 0 : c.pct) : 0; b.textContent = c ? `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%` : '—'; cell.append(b); return cell;
+  }
+  function tableTop(out) {
+    const tw = document.createElement('div'); tw.className = 'tbl-wrap'; const t = document.createElement('table'), hr = document.createElement('tr');
+    ['칸 (사진 아래부터)', '사진 왼', '가운데', '사진 오'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
+    for (const k of keysOf(out.noses)) { if (!((k + 1) in out.noses)) continue;
+      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${k}~${k + 1}`; tr.append(td0);
+      for (const [p] of POS) { const td = document.createElement('td'); td.append(topCell(out, k, p)); tr.append(td); } t.append(tr); }
+    tw.append(t); return tw;
+  }
+  function notesTop() {
+    const ul = document.createElement('ul'); ul.className = 'notes';
+    ['디딤폭은 참고값만 보여 주고 판정하지 않습니다. 위에서 본 앞 모서리 간격에는 디딤폭과 단높이가 섞여 있어서, 줄자와 비교했을 때 오차가 약 10mm였고 줄자와 거의 상관이 없었습니다(사람이 그은 선으로 재도 같음).',
+     '앞 모서리 선은 정면과 같은 AI(line_cnn v3)로 찾습니다. 위에서 내려다본 사진은 좌우가 바뀝니다(사진 왼쪽 = 실제 오른쪽).'
+    ].forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); }); return ul;
   }
 
-  // ── ①+② 종합 ─────────────────────────────────────────
-  const shots = {};                    // front / top: { c, out, info }
-  let fOff = 1, tOff = null;           // 손으로 맞추는 단 번호: 정면 사진 맨 아래 선 = fOff단, 위 사진 맨 앞(가까운) 선 = tOff단
-  const POS = [['L', '왼'], ['C', '가운데'], ['R', '오']];
-  const TOP_SIDE = { L: 'R', C: 'C', R: 'L' };   // 위에서 내려다본 사진은 좌우가 바뀜: 실제 왼 = 사진 오른쪽 띠
-
-  function markModes() {
-    $('mFront').textContent = (shots.front ? '✓ ' : '') + '① 아래서 정면';
-    $('mTop').textContent = (shots.top ? '✓ ' : '') + '② 위에서 내려다봄';
-  }
-  function afterShot(mode, c, out, info) {
-    shots[mode] = { c, out, info }; markModes();
+  // ── ① + ② 흐름 ──────────────────────────────────────
+  const shots = {}; let fOff = 0, tOff = null;
+  function markModes() { $('mFront').textContent = (shots.front ? '✓ ' : '') + '① 아래서 정면'; $('mTop').textContent = (shots.top ? '✓ ' : '') + '② 위에서 내려다봄'; }
+  function afterShot(mode, sh) {
+    shots[mode] = sh; markModes(); if (mode === 'front') tOff = null;
     const body = $('sheetBody'); body.innerHTML = '';
-    if (mode === 'front') tOff = null;
-    if (shots.front && shots.top) { $('sheetTitle').textContent = '종합 판정 (① + ②)'; renderCombined(body); return; }
-    const other = mode === 'front' ? 'top' : 'front';
-    $('sheetTitle').textContent = mode === 'front' ? '① 정면 저장됨' : '② 위 사진 저장됨';
+    if (shots.front && shots.top) { $('sheetTitle').textContent = '종합 결과 (① + ②)'; renderCombined(body); return; }
+    if (mode === 'front') {
+      $('sheetTitle').textContent = '① 단높이 판정';
+      body.append(verdictFront(sh.out), drawShot(sh, { label: k => `${k}단` }), metaLine(sh), tableFront(sh.out));
+      body.append(nextBox('top')); body.append(notesFront(sh.out));
+    } else {
+      $('sheetTitle').textContent = '② 위 사진 (디딤폭 참고)';
+      const v = document.createElement('div'); v.className = 'verdict'; const b = document.createElement('b'), sm = document.createElement('small');
+      const n = keysOf(sh.out.noses).length; b.textContent = n ? `앞 모서리 ${n}개 찾음` : '앞 모서리를 찾지 못했습니다'; sm.textContent = '디딤폭은 참고값입니다(판정 안 함). 단높이는 ① 정면 사진으로 판정합니다.';
+      v.append(b, sm); body.append(v, drawShot(sh, { label: k => '' + k }), metaLine(sh), tableTop(sh.out), nextBox('front'), notesTop());
+    }
+  }
+  function nextBox(other) {
     const box = document.createElement('div'); box.className = 'verdict next';
-    const b = document.createElement('b'); b.textContent = other === 'top' ? '다음: ② 계단 위에서 내려다보고 찍기' : '다음: ① 계단 아래에서 정면 찍기';
-    const sm = document.createElement('small'); sm.textContent = other === 'top'
-      ? '계단 맨 위에 서서 아래를 내려다보며 찍으세요. 맨 위 단 끝(층계참 모서리)이 화면 아래쪽에 들어오면 단 번호를 맞추기 쉽습니다.'
-      : '계단 아래에서 정면으로, 맨 아래 단부터 위쪽 단까지 들어오게 찍으세요.';
-    const go = document.createElement('button'); go.className = 'pill go'; go.textContent = other === 'top' ? '② 찍으러 가기' : '① 찍으러 가기';
+    const b = document.createElement('b'), sm = document.createElement('small'), go = document.createElement('button');
+    b.textContent = other === 'top' ? '다음: ② 계단 위에서 내려다보고 찍기 (선택)' : '다음: ① 계단 아래에서 정면 찍기';
+    sm.textContent = other === 'top' ? '찍으면 ①과 합친 표가 나옵니다. 디딤폭은 참고값으로만 보여 줍니다.' : '단높이 판정은 정면 사진으로 합니다. 맨 아래 단부터 위쪽 단까지 들어오게 찍으세요.';
+    go.className = 'pill go'; go.textContent = other === 'top' ? '② 찍으러 가기' : '① 찍으러 가기';
     go.addEventListener('click', () => { $('sheet').hidden = true; paused = false; setMode(other); });
-    box.append(b, sm, go); body.append(box);
-    const det = document.createElement('div'); body.append(det); render(c, out, info, det);
+    box.append(b, sm, go); return box;
   }
-
-  // 정면 사진: 단 s의 위치 k 단높이 비율 / 위 사진: 단 s의 위치 k 디딤폭(간격편차)
-  function frontVal(al, B, k, s) {
-    const i = s - fOff, b = B[k]; if (!b || !b.ok || !al || i < 0 || i >= al.ref.L) return { t: null };
-    const j = al.map[k] ? al.map[k][i] : -1;
-    if (j < 0) return { t: '선 없음' }; if (b.vis[j] === -1) return { t: '화면 밖' }; if (b.vis[j] === 0) return { t: '안 보임' };
-    if (!b.law) return { t: '추세 실패' }; if (!isFinite(b.rdev[j])) return { t: '경계 없음' };
-    return { v: b.rdev[j], mm: b.rdev[j] * STD_RISER_MM };
-  }
-  function topVal(al, B, k, s) {
-    if (!al || tOff == null) return { t: null };
-    const j = tOff - s - 1, b = B[k]; if (!b || !b.ok || j < 0 || j + 1 >= al.ref.L) return { t: null };   // 단 s의 디딤판 = 앞 모서리 s(위 사진 j+1번째)와 s+1(j번째) 사이
-    const a = al.map[k] ? al.map[k][j] : -1, a2 = al.map[k] ? al.map[k][j + 1] : -1;
-    if (a < 0 || a2 !== a + 1) return { t: '선 없음' }; if (!isFinite(b.gdev[a])) return { t: '계산 안 됨' };
-    return { v: b.gdev[a], mm: b.gdev[a] * STD_TREAD_MM };
-  }
-
   function renderCombined(body) {
-    const F = shots.front, T = shots.top, FB = F.out.bands || {}, TB = T.out.bands || {};
-    const fAl = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => FB[k]).map(k => [k, FB[k]])));
-    const tAl = alignSteps(Object.fromEntries(['L', 'C', 'R', 'main'].filter(k => TB[k]).map(k => [k, TB[k]])));
-    if (tOff == null) tOff = fOff + (fAl ? fAl.ref.L - 1 : 0);   // 기본: 정면 사진 맨 위 선 = 위 사진 맨 앞 선
-    const summary = document.createElement('div'); summary.className = 'verdict';
-    const adj = document.createElement('div'); adj.className = 'adj';
-    const tblBox = document.createElement('div'); tblBox.className = 'tbl-wrap';
-    const pics = document.createElement('div'); pics.className = 'pics';
-    body.append(summary, adj, tblBox, pics);
-
+    const F = shots.front, T = shots.top, fo = F.out, to = T.out, fks = keysOf(fo.steps), tks = keysOf(to.noses);
+    if (tOff === null) tOff = fks.length ? fks[fks.length - 1] : tks.length;
+    const summary = verdictFront(fo), adj = document.createElement('div'), tbl = document.createElement('div'), pics = document.createElement('div');
+    adj.className = 'adj'; tbl.className = 'tbl-wrap'; pics.className = 'pics';
+    body.append(summary, adj, tbl, pics);
     const stepper = (label, get, set) => { const row = document.createElement('div'); row.className = 'adj-row';
-      const l = document.createElement('span'); l.textContent = label;
-      const minus = document.createElement('button'), val = document.createElement('b'), plus = document.createElement('button');
-      minus.className = plus.className = 'pill sq'; minus.textContent = '−'; plus.textContent = '+';
+      const l = document.createElement('span'), minus = document.createElement('button'), val = document.createElement('b'), plus = document.createElement('button');
+      l.textContent = label; minus.className = plus.className = 'pill sq'; minus.textContent = '−'; plus.textContent = '+';
       const show = () => { val.textContent = `${get()}단`; };
       minus.addEventListener('click', () => { set(get() - 1); show(); draw(); }); plus.addEventListener('click', () => { set(get() + 1); show(); draw(); });
       show(); row.append(l, minus, val, plus); return row; };
-    const adjHead = document.createElement('small'); adjHead.textContent = '두 사진의 단 번호 맞추기 (사진의 번호를 보고 틀리면 고치세요)';
-    adj.append(adjHead,
-      stepper('정면 사진 ①번 선(맨 아래)', () => fOff, v => { fOff = v; }),
-      stepper('위 사진 맨 앞 선(가장 가까운)', () => tOff, v => { tOff = v; }));
-
+    const head = document.createElement('small'); head.textContent = '두 사진의 단 번호 맞추기 — 사진에 적힌 번호를 보고 틀리면 고치세요';
+    adj.append(head, stepper('정면 사진 1단 =', () => 1 + fOff, v => { fOff = v - 1; }), stepper('위 사진 맨 앞 선(가장 가까운) =', () => tOff, v => { tOff = v; }));
     function draw() {
-      const tL = tAl ? tAl.ref.L : 0, fL = fAl ? fAl.ref.L : 0;
-      const sMin = Math.min(fL ? fOff : Infinity, tL ? tOff - tL + 1 : Infinity), sMax = Math.max(fL ? fOff + fL - 1 : -Infinity, tL ? tOff : -Infinity);
-      const flags = [];
-      const t = document.createElement('table'), hr = document.createElement('tr');
-      ['단', '단높이 (왼 · 가운데 · 오)', '디딤폭 (왼 · 가운데 · 오)', '판정'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); });
-      t.append(hr);
+      const t = document.createElement('table'), hr = document.createElement('tr'); t.className = 'comb';
+      [['단'], ['단높이 왼'], ['가운데'], ['오'], ['판정'], ['디딤폭(참고)']].forEach(([h]) => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
+      const sMax = Math.max(fks.length ? fks[fks.length - 1] + fOff : -Infinity, tks.length ? tOff : -Infinity), sMin = Math.min(fks.length ? fks[0] + fOff : Infinity, tks.length ? tOff - tks.length + 1 : Infinity);
       for (let s = sMax; s >= sMin; s--) {
         const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${s}단`; tr.append(td0);
-        const bad = [], grp = {};
-        for (const [kind, get, std, hi, lo] of [['h', (k) => frontVal(fAl, FB, k, s), STD_RISER_MM, '높음', '낮음'], ['t', (k) => topVal(tAl, TB, TOP_SIDE[k], s), STD_TREAD_MM, '깊음', '얕음']]) {
-          const td = document.createElement('td'), wrap = document.createElement('span'); wrap.className = 'trio';
-          for (const [k, name] of POS) { const r = get(k), sp = document.createElement('span');
-            if (r.v === undefined) { sp.className = 'mini na'; sp.textContent = r.t ? '·' : ''; if (r.t) sp.title = r.t; }
-            else { const cls = r.mm >= LIMIT_MM ? 'hi' : r.mm <= -LIMIT_MM ? 'lo' : 'ok'; sp.className = 'mini ' + cls;
-              sp.textContent = `${r.v >= 0 ? '+' : ''}${(r.v * 100).toFixed(1)}`;
-              if (cls !== 'ok') { const key = `${kind === 'h' ? '단높이' : '디딤폭'} ${cls === 'hi' ? hi : lo}`; (grp[key] = grp[key] || []).push(name === '가운데' ? '가' : name); } }
-            wrap.append(sp); }
-          td.append(wrap); tr.append(td); }
-        for (const [key, ps] of Object.entries(grp)) bad.push(`${key}(${ps.join('·')})`);
-        const tdv = document.createElement('td'), vv = document.createElement('span');
-        vv.className = 'judge ' + (bad.length ? 'bad' : 'ok'); vv.textContent = bad.length ? bad.join(' ') : '정상';
-        tdv.append(vv); tr.append(tdv); t.append(tr);
-        if (bad.length) flags.push(`${s}단 ${bad.join(' ')}`);
+        const kf = s - fOff;
+        for (const [p] of POS) { const td = document.createElement('td'); if (fo.steps[kf] !== undefined) td.append(frontCell(fo, kf, p)); tr.append(td); }
+        const tv = document.createElement('td'); if (fo.steps[kf] !== undefined) tv.append(stBadge(fo.steps[kf])); tr.append(tv);
+        const kt = tOff - s, td = document.createElement('td'), c = to.tread[`${kt}C`];     // 위 사진 k~k+1 칸 = 실제 (tOff−k)단 디딤판, 가운데 값만
+        if (c) { const sp = document.createElement('span'); sp.className = 'mini ref'; sp.style.padding = '4px 6px'; const v = Math.abs(c.pct) < 5e-4 ? 0 : c.pct; sp.textContent = `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`; td.append(sp); }
+        tr.append(td); t.append(tr);
       }
-      tblBox.innerHTML = ''; tblBox.append(t);
-      summary.innerHTML = ''; const b = document.createElement('b'), sm = document.createElement('small');
-      b.textContent = flags.length ? `이상 ${flags.length}개 단` : '10mm 넘는 단 없음 (잰 칸 기준)'; b.style.color = flags.length ? 'var(--bad)' : 'var(--ok)';
-      sm.textContent = flags.length ? flags.join(' / ') : '';
-      const sm2 = document.createElement('small'); sm2.textContent = `숫자는 다른 단으로 맞춘 원근 예측 대비 %. 단높이 ±${(LIMIT_MM / STD_RISER_MM * 100).toFixed(1)}%(160mm 기준 10mm), 디딤폭 ±${(LIMIT_MM / STD_TREAD_MM * 100).toFixed(1)}%(295mm 기준 10mm) 넘으면 빨강. 빈칸·점(·)은 그 사진에서 못 잰 곳.`;
-      summary.append(b); if (sm.textContent) summary.append(sm); summary.append(sm2);
+      tbl.innerHTML = ''; tbl.append(t);
       pics.innerHTML = '';
-      for (const [sh, lab, mk] of [[F, '① 정면', i => fOff + i], [T, '② 위에서', j => tOff - j]]) {
-        const fig = document.createElement('figure'), cap = document.createElement('figcaption');
-        cap.textContent = lab; fig.append(drawShot(sh.c, sh.out.bands || {}, sh.info, 'nose', mk).view, cap); pics.append(fig); }
+      for (const [sh, cap, lab] of [[F, '① 정면', k => `${k + fOff}단`], [T, '② 위에서', k => `${tOff - k + 1}`]]) {
+        const fig = document.createElement('figure'), fc = document.createElement('figcaption'); fc.textContent = cap; fig.append(drawShot(sh, { label: lab }), fc); pics.append(fig); }
     }
     draw();
-
     const again = document.createElement('div'); again.className = 'again';
     for (const [m, txt] of [['front', '① 다시 찍기'], ['top', '② 다시 찍기']]) { const bt = document.createElement('button'); bt.className = 'pill'; bt.textContent = txt;
       bt.addEventListener('click', () => { delete shots[m]; markModes(); $('sheet').hidden = true; paused = false; setMode(m); }); again.append(bt); }
     body.append(again);
-
     const ul = document.createElement('ul'); ul.className = 'notes';
-    ['단 번호는 두 사진을 잇기 위해 사람이 맞춥니다(손으로 넣는 값). 기본은 "정면 사진 맨 아래 선 = 1단", "위 사진 맨 앞 선 = 정면 사진 맨 위 선과 같은 단"입니다. 바닥 줄을 선으로 잡았으면 정면 ①번 선을 0단으로 내리세요.',
-     '위에서 내려다본 사진은 좌우가 바뀌어서, 사진 오른쪽 띠를 실제 왼쪽으로 넣었습니다.',
-     '디딤폭은 이웃 앞 모서리 간격으로 본 간격편차(base_fn.js combinedDeviation)입니다. 설계한 디딤폭비(안쪽 경계까지)는 아직 코드에 없고, 이 간격에는 챌판 높이도 섞여 있습니다.',
-     '측정은 두 사진 모두 텀프로젝트 코드 그대로, 긴 변 ' + (F.info.H > F.info.W ? F.info.H : F.info.W) + 'px로 했습니다. 띠별 자세한 값은 아래에 있습니다.'
+    ['단높이 판정은 ① 정면 사진으로만 합니다. 디딤폭은 ② 위 사진에서 앞 모서리 간격으로 본 계단 가운데의 참고값이고 판정하지 않습니다(회색). 좌우 값은 ② 결과 화면에 있습니다.',
+     '위 사진의 앞 모서리 사이 칸은, 아래쪽(가까운) 선이 실제 몇 단인지 맞춘 값으로 이어 붙였습니다. 기본값은 "위 사진 맨 앞 선 = 정면 사진 맨 위 단"이라 틀릴 수 있으니 사진 번호를 보고 맞춰 주세요(사람이 넣는 값).'
     ].forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); });
-    body.append(ul);
-    for (const [sh, lab] of [[F, '① 정면 띠별 자세히'], [T, '② 위에서 띠별 자세히']]) {
-      const d = document.createElement('details'), sum = document.createElement('summary'), inner = document.createElement('div');
-      sum.textContent = lab; d.append(sum, inner); render(sh.c, sh.out, sh.info, inner); body.append(d); }
+    body.append(ul, notesFront(fo));
   }
 
   function setMode(m) {
     MODE = m; $('mFront').setAttribute('aria-pressed', m === 'front'); $('mTop').setAttribute('aria-pressed', m === 'top');
-    $('cFloorLbl').textContent = m === 'top' ? '디딤판' : '바닥 선'; $('lgBase').hidden = m === 'top';
-    lastLive = null; redrawLive(); chip($('cFloor'), '', '—');
-    setMsg(m === 'top' ? '계단 위에서 아래를 내려다보며 찍으세요.' : '아래에서 계단 정면을 비추세요. 맨 아래 바닥 선까지 화면 안에.');
+    $('cJudgeLbl').textContent = m === 'top' ? '디딤판' : '판정될 단'; $('lgBase').hidden = m === 'top';
+    lastLive = null; redrawLive(); chip($('cJudge'), '', '—');
+    setMsg(m === 'top' ? '계단 위에서 아래를 내려다보며 찍으세요.' : '아래에서 계단 정면을 비추세요. 계단이 화면을 채울수록 판정되는 단이 늘어요.');
   }
   $('mFront').addEventListener('click', () => setMode('front'));
   $('mTop').addEventListener('click', () => setMode('top'));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && stream && video.paused) video.play().catch(() => {}); });
+  markModes();
   startCamera();
 })();
 </script>
