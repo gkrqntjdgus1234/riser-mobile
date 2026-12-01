@@ -1,4 +1,4 @@
-// Riser 모바일 — AI 계산 워커. line_cnn v3 (ONNX) + riser_v3.js
+// Riser 모바일 — AI 계산 워커. line_cnn v3 (ONNX) + riser_v3.js (판정 v3.1)
 // 계산 장치: WebGPU 가 되고, CPU 계산과 결과가 같으면(시험 입력으로 확인) GPU, 아니면 CPU(wasm, 가능하면 여러 스레드)
 self.importScripts('ort/ort.webgpu.min.js', 'riser_v3.js');
 const R = self.RiserV3, base = new URL('./', self.location.href).href;
@@ -48,7 +48,7 @@ self.onmessage = async e => {
         for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const p = (yy * w + xx) * 4, q = (yy + oy) * S + xx + ox; x[q] = src[p] / 255 - 0.5; x[S * S + q] = src[p + 1] / 255 - 0.5; x[2 * S * S + q] = src[p + 2] / 255 - 0.5; }
         const lg = await run512(x), p = new Float32Array(2 * h * w);
         for (let c = 0; c < 2; c++) for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) p[c * h * w + yy * w + xx] = 1 / (1 + Math.exp(-lg[c * S * S + (yy + oy) * S + xx + ox]));
-        const lines = R.linesOfMap({ p, w, h }, H, 512), res = R.run({ 512: lines }, W, H);
+        const lines = R.linesOfMap({ p, w, h }, H, 512), res = m.mode === 'top' ? R.runTop({ 512: lines }, W, H) : R.run({ 512: lines }, W, H);
         const noses = {}; for (const [s, l] of Object.entries(res.noses)) noses[s] = [l.x0, R.yat(l, l.x0), l.x1, R.yat(l, l.x1)];
         const judgeable = Object.values(res.steps).filter(v => v !== '확인 안 됨').length;
         const slopes = lines.filter(l => l.c === 0).map(l => Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180 / Math.PI);
@@ -61,8 +61,9 @@ self.onmessage = async e => {
         const t0 = performance.now(), { W, H } = m, src = new Uint8ClampedArray(m.rgba);
         const dets = await R.detect(src, W, H, 4, run512, R.SIZES, (d, n, T) => post({ type: 'prog', id: m.id, d, n, T }));
         const pack = l => [l.x0, R.yat(l, l.x0), l.x1, R.yat(l, l.x1)], out = { type: 'shot', id: m.id, mode: m.mode, W, H, ep: useGpu ? 'GPU' : 'CPU', threads };
-        if (m.mode === 'top') { const t = R.runTop(dets, W, H); out.noses = Object.fromEntries(Object.entries(t.noses).map(([s, l]) => [s, pack(l)])); out.tread = t.tread; out.borders = t.borders; }
-        else { const f = R.run(dets, W, H); out.noses = Object.fromEntries(Object.entries(f.noses).map(([s, l]) => [s, pack(l)])); out.cells = f.cells; out.steps = f.steps; out.borders = f.borders; out.floorDropped = f.floorDropped; }
+        const f = m.mode === 'top' ? R.runTop(dets, W, H) : R.run(dets, W, H);
+        out.noses = Object.fromEntries(Object.entries(f.noses).map(([s, l]) => [s, pack(l)])); out.cells = f.cells; out.steps = f.steps; out.borders = f.borders; out.floorDropped = !!f.floorDropped; out.version = R.VERSION;
+        out.innerLines = m.mode === 'top' ? [] : R.consensus(dets, H, 1).map(pack);   // 안쪽 모서리(챌판 아래) — 결과 그림에 같이 그림
         out.inner = {}; for (const T of R.SIZES) out.inner[T] = dets[T].filter(l => l.c === 1).length;
         out.ms = performance.now() - t0; return out;
       });

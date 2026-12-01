@@ -128,13 +128,18 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
 .comb .cell { min-width: 0; padding: 4px 5px; }
 .comb .st { font-size: 11.5px; padding: 3px 6px; }
 .comb th, .comb td { padding: 6px 2px; }
+.stack { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.stack small { font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.shotbox { display: flex; flex-direction: column; gap: 6px; }
+.shotcap { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--mute); }
+.shotcap .ln { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
 .notes { font-size: 12.5px; color: var(--mute); line-height: 1.6; margin: 0; padding-left: 18px; }
 </style>
 </head>
 <body>
 <div class="app">
   <header class="top">
-    <div class="title"><b>Riser 측정 <span class="tag">AI v3</span></b><span id="speed">AI 모델 준비 중</span></div>
+    <div class="title"><b>Riser 측정 <span class="tag">AI v3.1</span></b><span id="speed">AI 모델 준비 중</span></div>
     <div class="modes"><button class="mode" id="mFront" aria-pressed="true">① 아래서 정면</button><button class="mode" id="mTop" aria-pressed="false">② 위에서 내려다봄</button></div>
     <div class="chips">
       <div class="chip" id="cLines"><small>앞 모서리</small><strong>—</strong></div>
@@ -180,8 +185,8 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const LIM = 0.09, STD = 160, MIN_R = 0.03, MAX_SIDE = 4032;
-  const POS = [['L', '왼', .15], ['C', '가운데', .5], ['R', '오', .85]], TOP_SIDE = { L: 'R', C: 'C', R: 'L' };
+  const LIM = 0.09, STD = 160, LIM_T = 0.07, STD_T = 280, MAX_SIDE = 4032;
+  const POS = [['L', '왼', .15], ['C', '가운데', .5], ['R', '오', .85]];
   const COL = { '정상': '#2fd17f', '이상': '#ff5a4f', '확인 안 됨': '#9aa7b0' };
   const yat = (l, x) => l[1] + (l[3] - l[1]) * (x - l[0]) / ((l[2] - l[0]) || 1);   // l = [x0, y0, x1, y1]
   const keysOf = o => Object.keys(o || {}).map(Number).sort((a, b) => a - b);
@@ -283,7 +288,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
       const vw = video.videoWidth, vh = video.videoHeight, k = 512 / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k);
       grab.width = w; grab.height = h; gctx.drawImage(video, 0, 0, w, h);
       const buf = gctx.getImageData(0, 0, w, h).data.buffer;
-      liveBusy = true; worker.postMessage({ type: 'live', rgba: buf, w, h, W: vw, H: vh }, [buf]);
+      liveBusy = true; worker.postMessage({ type: 'live', mode: MODE, rgba: buf, w, h, W: vw, H: vh }, [buf]);
     }
     requestAnimationFrame(loop);
   }
@@ -293,12 +298,11 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
     $('speed').textContent = `미리보기 ${(frames.length / 3).toFixed(1)}회/초 · ${Math.round(r.ms)}ms`;
     lastLive = r; redrawLive();
     chip($('cLines'), r.nNose >= 4 ? 'ok' : 'bad', `${r.nNose}개`);
-    if (MODE === 'top') chip($('cJudge'), r.nNose >= 5 ? 'ok' : r.nNose ? 'warn' : 'bad', `${Math.max(0, r.nNose - 1)}칸`);
-    else chip($('cJudge'), r.judgeable >= 4 ? 'ok' : r.judgeable ? 'warn' : 'bad', `약 ${r.judgeable}단`);
+    chip($('cJudge'), r.judgeable >= 4 ? 'ok' : r.judgeable ? 'warn' : 'bad', `약 ${r.judgeable}${MODE === 'top' ? '칸' : '단'}`);
     if (isFinite(r.tilt)) chip($('cTilt'), Math.abs(r.tilt) <= 3 ? 'ok' : Math.abs(r.tilt) <= 10 ? 'warn' : 'bad', `${r.tilt >= 0 ? '+' : ''}${r.tilt.toFixed(1)}°`);
     if (r.nNose < 4) setMsg('계단 앞 모서리가 4개 이상 화면에 들어오게 비추세요.', true);
-    else if (MODE === 'front' && r.judgeable < 3) setMsg('계단이 작게 찍힙니다. 한두 걸음 다가가세요.', true);
-    else setMsg(MODE === 'top' ? '준비됨. 셔터를 누르면 앞 모서리를 정밀하게 찾습니다.' : '준비됨. 셔터를 누르면 원본 크기로 정밀하게 판정합니다.');
+    else if (r.judgeable < 3) setMsg(MODE === 'top' ? '디딤판이 작게 찍힙니다. 계단 바로 위에서 가까운 디딤판이 크게 나오게 찍으세요.' : '계단이 작게 찍힙니다. 한두 걸음 다가가세요.', true);
+    else setMsg(MODE === 'top' ? '준비됨. 셔터를 누르면 디딤폭을 판정합니다.' : '준비됨. 셔터를 누르면 단높이를 판정합니다.');
   }
   function redrawLive() {
     const ctx = ov.getContext('2d'); ctx.clearRect(0, 0, ov.width, ov.height);
@@ -368,11 +372,15 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
   }
 
   // ── 결과 그리기 ─────────────────────────────────────
+  // kind: 'h' = ① 정면 단높이(번호 아래부터), 't' = ② 위 사진 디딤폭(번호 카메라 쪽 = 계단 위부터, 칸 s = 앞 모서리 s−1 과 s 사이 = 단 s 의 디딤판)
+  const KIND = { h: { lim: LIM, std: STD, name: '단높이' }, t: { lim: LIM_T, std: STD_T, name: '디딤폭' } };
   function drawShot(sh, opt) {
-    const { c, out, W, H } = sh, view = document.createElement('canvas'), s = Math.min(1, 1400 / W);
+    const { c, out, W, H } = sh, kind = out.mode === 'top' ? 't' : 'h', lim = KIND[kind].lim, view = document.createElement('canvas'), s = Math.min(1, 1400 / W);
     view.width = Math.round(W * s); view.height = Math.round(H * s); view.className = 'shot';
     const g = view.getContext('2d'); g.drawImage(c, 0, 0, view.width, view.height);
     const fs = Math.max(13, Math.round(0.022 * view.width)); g.lineCap = 'round'; g.textBaseline = 'middle';
+    g.strokeStyle = '#5ad1ff'; g.lineWidth = Math.max(2, fs / 7);
+    for (const l of out.innerLines || []) { g.beginPath(); g.moveTo(l[0] * s, l[1] * s); g.lineTo(l[2] * s, l[3] * s); g.stroke(); }
     for (const k of keysOf(out.noses)) {
       const l = out.noses[k], st = out.steps ? out.steps[k] : null, col = st ? COL[st] : '#3d9bff';
       g.strokeStyle = col; g.lineWidth = Math.max(3, fs / 5); g.beginPath(); g.moveTo(l[0] * s, l[1] * s); g.lineTo(l[2] * s, l[3] * s); g.stroke();
@@ -382,13 +390,17 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
       g.fillStyle = col; g.textAlign = 'left'; g.fillText(label, Math.max(6, l[0] * s - tw - 8), y);
       if (out.cells) for (const [p, , t] of POS) {
         const cc = out.cells[`${k}${p}`], b = out.borders[k]; if (!cc || !b) continue;
-        const xx = b[0] + t * (b[1] - b[0]), yy = yat(l, xx) + cc.rfrac * H * 0.5, txt = `${cc.pct >= 0 ? '+' : ''}${(cc.pct * 100).toFixed(0)}%`;
+        const xx = b[0] + (kind === 't' ? 1 - t : t) * (b[1] - b[0]), yy = yat(l, xx) + cc.rfrac * H * 0.5, txt = `${cc.pct >= 0 ? '+' : ''}${(cc.pct * 100).toFixed(0)}%`;
         g.font = `600 ${Math.round(fs * 0.85)}px system-ui`; const w2 = g.measureText(txt).width;
         g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(xx * s - w2 / 2 - 4, yy * s - fs * 0.5, w2 + 8, fs);
-        g.fillStyle = !cc.ok ? '#9aa7b0' : Math.abs(cc.pct) >= LIM ? '#ff5a4f' : '#fff'; g.textAlign = 'center'; g.fillText(txt, xx * s, yy * s);
+        g.fillStyle = !cc.ok ? '#9aa7b0' : Math.abs(cc.pct) >= lim ? '#ff5a4f' : '#fff'; g.textAlign = 'center'; g.fillText(txt, xx * s, yy * s);
       }
     }
-    return view;
+    if (opt.bare) return view;
+    const fig = document.createElement('div'), cap = document.createElement('div'); fig.className = 'shotbox'; cap.className = 'shotcap';
+    cap.innerHTML = kind === 'h' ? '<span><i class="ln" style="background:#2fd17f"></i>앞 모서리 (색 = 판정)</span><span><i class="ln" style="background:#5ad1ff"></i>안쪽 모서리 (챌판 아래)</span><span>숫자 = 챌판 높이 %</span>'
+      : '<span><i class="ln" style="background:#2fd17f"></i>앞 모서리 (색 = 판정)</span><span>두 앞 모서리 사이 = 디딤판</span><span>숫자 = 디딤폭 %</span>';
+    fig.append(view, cap); return fig;
   }
   function metaLine(sh) {
     const d = document.createElement('div'); d.className = 'meta';
@@ -397,61 +409,50 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
     return d;
   }
   const stBadge = st => { const b = document.createElement('span'); b.className = 'st ' + (st === '정상' ? 'ok' : st === '이상' ? 'bad' : 'na'); b.textContent = st; return b; };
-  function frontCell(out, k, p) {
+  const fmtPct = p => { const v = Math.abs(p) < 5e-4 ? 0 : p; return `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`; };
+  function cellEl(out, k, p, kind) {
     const c = out.cells && out.cells[`${k}${p}`], cell = document.createElement('span'); cell.className = 'cell';
     const b = document.createElement('b'), sm = document.createElement('small');
     if (!c) { b.textContent = '—'; cell.classList.add('na'); }
-    else { const v = Math.abs(c.pct) < 5e-4 ? 0 : c.pct; b.textContent = `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`; const mm = Math.round(c.mm) || 0; sm.textContent = c.ok ? `${mm > 0 ? '+' : ''}${mm}mm` : '작게 찍힘';
-      cell.classList.add(!c.ok ? 'na' : Math.abs(c.pct) >= LIM ? 'hi' : 'ok'); }
+    else { b.textContent = fmtPct(c.pct); const mm = Math.round(c.mm) || 0; sm.textContent = c.ok ? `${mm > 0 ? '+' : ''}${mm}mm` : '작게 찍힘';
+      cell.classList.add(!c.ok ? 'na' : Math.abs(c.pct) >= KIND[kind].lim ? 'hi' : 'ok'); }
     cell.append(b); if (sm.textContent) cell.append(sm); return cell;
   }
-  function verdictFront(out) {
-    const v = document.createElement('div'); v.className = 'verdict';
+  function verdict(out, kind, lab) {
+    const v = document.createElement('div'), K = KIND[kind]; v.className = 'verdict';
     const ks = keysOf(out.steps), bad = ks.filter(k => out.steps[k] === '이상'), ok = ks.filter(k => out.steps[k] === '정상'), na = ks.filter(k => out.steps[k] === '확인 안 됨');
     const b = document.createElement('b'), s1 = document.createElement('small'), s2 = document.createElement('small');
     if (!ks.length) { b.textContent = '계단 앞 모서리를 찾지 못했습니다'; b.style.color = 'var(--bad)'; s1.textContent = '앞 모서리가 4개 이상 보이게, 계단이 화면을 채우게 다시 찍어 보세요.'; v.append(b, s1); return v; }
-    b.textContent = bad.length ? `이상 ${bad.length}단: ${bad.map(k => k + '단').join(', ')}` : ok.length ? `판정한 ${ok.length}단 모두 정상` : '판정할 수 있는 단이 없음';
+    b.textContent = bad.length ? `${K.name} 이상 ${bad.length}곳: ${bad.map(lab).join(', ')}` : ok.length ? `${K.name} 판정한 ${ok.length}곳 모두 정상` : `${K.name}: 판정할 수 있는 곳이 없음`;
     b.style.color = bad.length ? 'var(--bad)' : ok.length ? 'var(--ok)' : 'var(--mute)';
-    s1.textContent = `단 ${ks.length}개 중 판정 ${ok.length + bad.length}단` + (na.length ? `, 확인 안 됨 ${na.length}단(${na.map(k => k + '단').join('·')}) — 사진에 작게 찍혀서 판정하지 않음. 위쪽 단은 한 칸 더 올라가서 찍으세요.` : '');
-    s2.textContent = `같은 계단의 다른 단으로 맞춘 원근 추세 대비 %입니다. ±${LIM * 100}% 이상이면 이상 (단높이 160mm면 ${(LIM * STD).toFixed(1)}mm).`;
+    s1.textContent = `판정 ${ok.length + bad.length}곳` + (na.length ? `, 확인 안 됨 ${na.length}곳 — 사진에 작게 찍혔거나 잴 선이 없음. ${kind === 'h' ? '위쪽 단은 한 칸 더 올라가서 찍으세요.' : '계단 바로 위에서 가까운 디딤판 4~5단이 크게 나오게 찍으세요.'}` : '');
+    s2.textContent = `같은 계단의 다른 단으로 맞춘 원근 예측 대비 %입니다. ±${Math.round(K.lim * 100)}% 이상이면 이상 (${kind === 'h' ? '단높이 160mm' : '디딤폭 280mm'}면 약 ${Math.round(K.lim * K.std)}mm).`;
     v.append(b, s1, s2); return v;
   }
-  function tableFront(out, offset = 0) {
+  function tableSteps(out, kind, lab, desc) {
     const tw = document.createElement('div'); tw.className = 'tbl-wrap'; const t = document.createElement('table'), hr = document.createElement('tr');
-    ['단', ...POS.map(p => p[1]), '판정'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
-    for (const k of keysOf(out.steps).reverse()) {
-      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${k + offset}단`; tr.append(td0);
-      for (const [p] of POS) { const td = document.createElement('td'); td.append(frontCell(out, k, p)); tr.append(td); }
+    [kind === 'h' ? '단' : '디딤판', ...POS.map(p => p[1]), '판정'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
+    const ks = keysOf(out.steps); if (desc) ks.reverse();
+    for (const k of ks) {
+      if (kind === 't' && k === ks[desc ? ks.length - 1 : 0] && !POS.some(([p]) => out.cells[`${k}${p}`])) continue;     // 맨 앞 선은 디딤판이 없음
+      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = lab(k); tr.append(td0);
+      for (const [p] of POS) { const td = document.createElement('td'); td.append(cellEl(out, k, p, kind)); tr.append(td); }
       const tv = document.createElement('td'); tv.append(stBadge(out.steps[k])); tr.append(tv); t.append(tr);
     }
     tw.append(t); return tw;
   }
-  function notesFront(out) {
+  function notes(kind, out, noCommon) {
     const ul = document.createElement('ul'); ul.className = 'notes';
-    const L = ['선 찾기는 학습한 AI(line_cnn v3), 판정은 계산입니다. PC용 파이프라인(riser_v3.py)과 같은 계산을 그대로 옮겼고, 줄자 계단 사진 2장에서 PC와 결과가 똑같이 나오는 것을 확인했습니다.',
-      '사진을 긴 변 960·1088·1216 세 가지로 줄여 512 조각으로 AI에 넣고, 세 크기의 중앙값으로 판정합니다.',
-      '단 번호는 아래부터 자동으로 매깁니다. 맨 아래 간격이 그 위 간격보다 작으면 그 줄은 바닥 선으로 보고 번호에서 뺍니다.' + (out.floorDropped ? ' (이 사진에서 뺌)' : ''),
-      '챌판이 사진 높이의 3%보다 작게 찍힌 칸은 판정하지 않습니다(확인 안 됨).',
-      '시험 결과: 줄자 계단 정면 2장 36칸 평균 4.3mm, 정상 단 오탐 0. 가상 계단에서 18mm 이상 다른 단은 8단 중 6단을 잡았고, 14~18mm는 대부분 놓쳤습니다. 실제 계단에서 이상 단을 잡는지는 아직 확인하지 않았습니다.'];
-    L.forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); }); return ul;
-  }
-  function topCell(out, k, p) {
-    const c = out.tread && out.tread[`${k}${p}`], cell = document.createElement('span'); cell.className = 'cell ref'; const b = document.createElement('b');
-    const v = c ? (Math.abs(c.pct) < 5e-4 ? 0 : c.pct) : 0; b.textContent = c ? `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%` : '—'; cell.append(b); return cell;
-  }
-  function tableTop(out) {
-    const tw = document.createElement('div'); tw.className = 'tbl-wrap'; const t = document.createElement('table'), hr = document.createElement('tr');
-    ['칸 (사진 아래부터)', '사진 왼', '가운데', '사진 오'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
-    for (const k of keysOf(out.noses)) { if (!((k + 1) in out.noses)) continue;
-      const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${k}~${k + 1}`; tr.append(td0);
-      for (const [p] of POS) { const td = document.createElement('td'); td.append(topCell(out, k, p)); tr.append(td); } t.append(tr); }
-    tw.append(t); return tw;
-  }
-  function notesTop() {
-    const ul = document.createElement('ul'); ul.className = 'notes';
-    ['디딤폭은 참고값만 보여 주고 판정하지 않습니다. 위에서 본 앞 모서리 간격에는 디딤폭과 단높이가 섞여 있어서, 줄자와 비교했을 때 오차가 약 10mm였고 줄자와 거의 상관이 없었습니다(사람이 그은 선으로 재도 같음).',
-     '앞 모서리 선은 정면과 같은 AI(line_cnn v3)로 찾습니다. 위에서 내려다본 사진은 좌우가 바뀝니다(사진 왼쪽 = 실제 오른쪽).'
-    ].forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); }); return ul;
+    const common = '선 찾기는 학습한 AI(line_cnn v3), 판정은 계산입니다. PC 파이프라인 v3.1(riser_v31.py)을 그대로 옮겼고, 줄자 계단 사진 4장(정면 2·위 2)에서 PC와 선·칸별 %·판정이 같게 나오는 것을 확인했습니다. 사진을 긴 변 960·1088·1216으로 줄여 512 조각으로 AI에 넣고 세 크기의 중앙값을 씁니다.';
+    const L = kind === 'h' ? [common,
+      '단 번호는 아래부터 자동으로 매깁니다. 맨 아래 선은 위 선들이 예상한 자리와 맞는지 확인하고, 바닥 선이면 번호에서 뺍니다.' + (out && out.floorDropped ? ' (이 사진에서 뺌)' : ''),
+      '챌판 높이와 디딤판 띠 높이로 계단 옆모습의 원근 식을 맞추고, 식이 예상한 챌판 높이 대비 %로 판정합니다. 챌판이 사진 높이의 3%보다 작게 찍힌 칸은 판정하지 않습니다.',
+      '시험: 줄자 정면 2장 36칸 평균 4.7mm, 정상 13단 중 이상 판정 1단(1층 4단 오른쪽 −10%). 가상 계단에서 14~18mm 다른 단 55%, 18mm 이상 78%를 잡고 정상 단 오탐 2.3%.']
+      : [common,
+      '번호는 카메라 쪽(계단 위)부터 매깁니다. 이웃한 두 앞 모서리 사이 간격 = 그 아래 단의 디딤판(위에서 보면 디딤판 안쪽 경계가 위 단에 가려서 앞 모서리 둘로 잽니다). 위에서 내려다본 사진은 좌우가 바뀌어서 실제 방향으로 바꿔 적었습니다.',
+      '간격은 디딤폭 차이를 약 1.3배로 크게 보여 줘서 1.3으로 나눠 디딤폭 %로 바꿉니다. 간격이 사진 높이의 3%보다 작은 칸은 판정하지 않습니다.',
+      '시험: 줄자 위 사진 2장 30칸 평균 6.2mm, 정상 10단 중 이상 판정 0. 가상 계단에서 14mm 이상 다른 디딤판 4단 중 3단을 잡음(표본 적음). 단높이가 다르면 디딤폭이 다르게 보일 수 있음(14mm 높으면 약 7mm 좁게).'];
+    (noCommon ? L.slice(1) : L).forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); }); return ul;
   }
 
   // ── ① + ② 흐름 ──────────────────────────────────────
@@ -463,30 +464,35 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
     if (shots.front && shots.top) { $('sheetTitle').textContent = '종합 결과 (① + ②)'; renderCombined(body); return; }
     if (mode === 'front') {
       $('sheetTitle').textContent = '① 단높이 판정';
-      body.append(verdictFront(sh.out), drawShot(sh, { label: k => `${k}단` }), metaLine(sh), tableFront(sh.out));
-      body.append(nextBox('top')); body.append(notesFront(sh.out));
+      body.append(verdict(sh.out, 'h', k => `${k}단`), drawShot(sh, { label: k => `${k}단` }), metaLine(sh), tableSteps(sh.out, 'h', k => `${k}단`, true), nextBox('top'), notes('h', sh.out));
     } else {
-      $('sheetTitle').textContent = '② 위 사진 (디딤폭 참고)';
-      const v = document.createElement('div'); v.className = 'verdict'; const b = document.createElement('b'), sm = document.createElement('small');
-      const n = keysOf(sh.out.noses).length; b.textContent = n ? `앞 모서리 ${n}개 찾음` : '앞 모서리를 찾지 못했습니다'; sm.textContent = '디딤폭은 참고값입니다(판정 안 함). 단높이는 ① 정면 사진으로 판정합니다.';
-      v.append(b, sm); body.append(v, drawShot(sh, { label: k => '' + k }), metaLine(sh), tableTop(sh.out), nextBox('front'), notesTop());
+      $('sheetTitle').textContent = '② 디딤폭 판정';
+      body.append(verdict(sh.out, 't', k => `위${k}`), drawShot(sh, { label: k => `위${k}` }), metaLine(sh), tableSteps(sh.out, 't', k => `위${k}`, false), nextBox('front'), notes('t'));
     }
   }
   function nextBox(other) {
     const box = document.createElement('div'); box.className = 'verdict next';
     const b = document.createElement('b'), sm = document.createElement('small'), go = document.createElement('button');
-    b.textContent = other === 'top' ? '다음: ② 계단 위에서 내려다보고 찍기 (선택)' : '다음: ① 계단 아래에서 정면 찍기';
-    sm.textContent = other === 'top' ? '찍으면 ①과 합친 표가 나옵니다. 디딤폭은 참고값으로만 보여 줍니다.' : '단높이 판정은 정면 사진으로 합니다. 맨 아래 단부터 위쪽 단까지 들어오게 찍으세요.';
+    b.textContent = other === 'top' ? '다음: ② 계단 위에서 내려다보고 찍기 (디딤폭)' : '다음: ① 계단 아래에서 정면 찍기 (단높이)';
+    sm.textContent = other === 'top' ? '계단 바로 위에서, 가까운 디딤판 4~5단이 크게 나오게 찍으세요. 찍으면 ①과 합친 표가 나옵니다.' : '맨 아래 단부터 위로 계단이 화면을 채우게 찍으세요. 찍으면 ②와 합친 표가 나옵니다.';
     go.className = 'pill go'; go.textContent = other === 'top' ? '② 찍으러 가기' : '① 찍으러 가기';
     go.addEventListener('click', () => { $('sheet').hidden = true; paused = false; setMode(other); });
     box.append(b, sm, go); return box;
   }
+  // 칸 중 |%| 가 가장 큰 값(판정한 칸만)
+  function worst(out, k) { let w = null; for (const [p] of POS) { const c = out.cells[`${k}${p}`]; if (c && c.ok && (w === null || Math.abs(c.pct) > Math.abs(w.pct))) w = c; } return w; }
+  function stackCell(out, k, kind) {
+    const td = document.createElement('td'); if (out.steps[k] === undefined) return td;
+    const wrap = document.createElement('span'); wrap.className = 'stack'; wrap.append(stBadge(out.steps[k]));
+    const w = worst(out, k); if (w) { const sm = document.createElement('small'); sm.textContent = `최대 ${fmtPct(w.pct)}`; if (Math.abs(w.pct) >= KIND[kind].lim) sm.style.color = 'var(--bad)'; wrap.append(sm); }
+    td.append(wrap); return td;
+  }
   function renderCombined(body) {
-    const F = shots.front, T = shots.top, fo = F.out, to = T.out, fks = keysOf(fo.steps), tks = keysOf(to.noses);
+    const F = shots.front, T = shots.top, fo = F.out, to = T.out, fks = keysOf(fo.steps), tks = keysOf(to.steps);
     if (tOff === null) tOff = fks.length ? fks[fks.length - 1] : tks.length;
-    const summary = verdictFront(fo), adj = document.createElement('div'), tbl = document.createElement('div'), pics = document.createElement('div');
-    adj.className = 'adj'; tbl.className = 'tbl-wrap'; pics.className = 'pics';
-    body.append(summary, adj, tbl, pics);
+    const sum = document.createElement('div'), adj = document.createElement('div'), tbl = document.createElement('div'), pics = document.createElement('div');
+    sum.className = 'verdict'; adj.className = 'adj'; tbl.className = 'tbl-wrap'; pics.className = 'pics';
+    body.append(sum, adj, tbl, pics);
     const stepper = (label, get, set) => { const row = document.createElement('div'); row.className = 'adj-row';
       const l = document.createElement('span'), minus = document.createElement('button'), val = document.createElement('b'), plus = document.createElement('button');
       l.textContent = label; minus.className = plus.className = 'pill sq'; minus.textContent = '−'; plus.textContent = '+';
@@ -497,37 +503,43 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
     adj.append(head, stepper('정면 사진 1단 =', () => 1 + fOff, v => { fOff = v - 1; }), stepper('위 사진 맨 앞 선(가장 가까운) =', () => tOff, v => { tOff = v; }));
     function draw() {
       const t = document.createElement('table'), hr = document.createElement('tr'); t.className = 'comb';
-      [['단'], ['단높이 왼'], ['가운데'], ['오'], ['판정'], ['디딤폭(참고)']].forEach(([h]) => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
-      const sMax = Math.max(fks.length ? fks[fks.length - 1] + fOff : -Infinity, tks.length ? tOff : -Infinity), sMin = Math.min(fks.length ? fks[0] + fOff : Infinity, tks.length ? tOff - tks.length + 1 : Infinity);
-      for (let s = sMax; s >= sMin; s--) {
-        const tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${s}단`; tr.append(td0);
-        const kf = s - fOff;
-        for (const [p] of POS) { const td = document.createElement('td'); if (fo.steps[kf] !== undefined) td.append(frontCell(fo, kf, p)); tr.append(td); }
-        const tv = document.createElement('td'); if (fo.steps[kf] !== undefined) tv.append(stBadge(fo.steps[kf])); tr.append(tv);
-        const kt = tOff - s, td = document.createElement('td'), c = to.tread[`${kt}C`];     // 위 사진 k~k+1 칸 = 실제 (tOff−k)단 디딤판, 가운데 값만
-        if (c) { const sp = document.createElement('span'); sp.className = 'mini ref'; sp.style.padding = '4px 6px'; const v = Math.abs(c.pct) < 5e-4 ? 0 : c.pct; sp.textContent = `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`; td.append(sp); }
-        tr.append(td); t.append(tr);
+      ['단', '단높이 (①)', '디딤폭 (②)'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.append(th); }); t.append(hr);
+      const fMax = fks.length ? fks[fks.length - 1] + fOff : -Infinity, fMin = fks.length ? fks[0] + fOff : Infinity, tMax = tks.length ? tOff - tks[0] + 1 : -Infinity, tMin = tks.length ? tOff - tks[tks.length - 1] + 1 : Infinity;
+      const flags = [], nas = [];
+      for (let s = Math.max(fMax, tMax); s >= Math.min(fMin, tMin); s--) {
+        const kf = s - fOff, kt = tOff - s + 1, tr = document.createElement('tr'), td0 = document.createElement('td'); td0.textContent = `${s}단`; tr.append(td0);
+        tr.append(stackCell(fo, kf, 'h'));
+        const hasT = to.steps[kt] !== undefined && POS.some(([p]) => to.cells[`${kt}${p}`]); tr.append(hasT ? stackCell(to, kt, 't') : document.createElement('td'));
+        t.append(tr);
+        if (fo.steps[kf] === '이상') flags.push(`${s}단 단높이`); if (hasT && to.steps[kt] === '이상') flags.push(`${s}단 디딤폭`);
       }
       tbl.innerHTML = ''; tbl.append(t);
+      const nH = fks.filter(k => fo.steps[k] !== '확인 안 됨').length, nT = tks.filter(k => to.steps[k] !== '확인 안 됨').length;
+      sum.innerHTML = ''; const b = document.createElement('b'), s1 = document.createElement('small'), s2 = document.createElement('small');
+      b.textContent = flags.length ? `이상 ${flags.length}곳: ${flags.join(', ')}` : (nH + nT ? '판정한 곳 모두 정상' : '판정할 수 있는 곳이 없음'); b.style.color = flags.length ? 'var(--bad)' : nH + nT ? 'var(--ok)' : 'var(--mute)';
+      s1.textContent = `단높이 ${nH}단, 디딤폭 ${nT}단을 판정했습니다. 빈칸·확인 안 됨은 그 사진에 안 나왔거나 작게 찍힌 곳입니다.`;
+      s2.textContent = `기준: 단높이 ±${Math.round(LIM * 100)}%(160mm면 약 ${Math.round(LIM * STD)}mm), 디딤폭 ±${Math.round(LIM_T * 100)}%(280mm면 약 ${Math.round(LIM_T * STD_T)}mm). '최대'는 왼·가운데·오 중 가장 크게 벗어난 값.`;
+      sum.append(b, s1, s2);
       pics.innerHTML = '';
-      for (const [sh, cap, lab] of [[F, '① 정면', k => `${k + fOff}단`], [T, '② 위에서', k => `${tOff - k + 1}`]]) {
-        const fig = document.createElement('figure'), fc = document.createElement('figcaption'); fc.textContent = cap; fig.append(drawShot(sh, { label: lab }), fc); pics.append(fig); }
+      for (const [sh, cap, lab] of [[F, '① 정면 (단높이)', k => `${k + fOff}단`], [T, '② 위에서 (디딤폭)', k => `${tOff - k + 1}단`]]) {
+        const fig = document.createElement('figure'), fc = document.createElement('figcaption'); fc.textContent = cap; fig.append(drawShot(sh, { label: lab, bare: true }), fc); pics.append(fig); }
     }
     draw();
     const again = document.createElement('div'); again.className = 'again';
     for (const [m, txt] of [['front', '① 다시 찍기'], ['top', '② 다시 찍기']]) { const bt = document.createElement('button'); bt.className = 'pill'; bt.textContent = txt;
       bt.addEventListener('click', () => { delete shots[m]; markModes(); $('sheet').hidden = true; paused = false; setMode(m); }); again.append(bt); }
     body.append(again);
+    for (const [sh, kind, lab, desc, title] of [[F, 'h', k => `${k + fOff}단`, true, '① 단높이 칸별 값'], [T, 't', k => `${tOff - k + 1}단`, false, '② 디딤폭 칸별 값']]) {
+      const d = document.createElement('details'), s = document.createElement('summary'), inner = document.createElement('div');
+      s.textContent = title; inner.append(tableSteps(sh.out, kind, lab, desc), metaLine(sh)); d.append(s, inner); body.append(d); }
     const ul = document.createElement('ul'); ul.className = 'notes';
-    ['단높이 판정은 ① 정면 사진으로만 합니다. 디딤폭은 ② 위 사진에서 앞 모서리 간격으로 본 계단 가운데의 참고값이고 판정하지 않습니다(회색). 좌우 값은 ② 결과 화면에 있습니다.',
-     '위 사진의 앞 모서리 사이 칸은, 아래쪽(가까운) 선이 실제 몇 단인지 맞춘 값으로 이어 붙였습니다. 기본값은 "위 사진 맨 앞 선 = 정면 사진 맨 위 단"이라 틀릴 수 있으니 사진 번호를 보고 맞춰 주세요(사람이 넣는 값).'
-    ].forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); });
-    body.append(ul, notesFront(fo));
+    ['두 사진의 단 번호는 사람이 맞추는 값입니다. 기본은 "위 사진 맨 앞 선 = 정면 사진 맨 위 단"이라 틀릴 수 있으니 사진에 적힌 번호를 보고 맞춰 주세요.'].forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); });
+    body.append(ul, notes('h', fo), notes('t', null, true));
   }
 
   function setMode(m) {
     MODE = m; $('mFront').setAttribute('aria-pressed', m === 'front'); $('mTop').setAttribute('aria-pressed', m === 'top');
-    $('cJudgeLbl').textContent = m === 'top' ? '디딤판' : '판정될 단'; $('lgBase').hidden = m === 'top';
+    $('cJudgeLbl').textContent = m === 'top' ? '판정될 디딤판' : '판정될 단'; $('lgBase').hidden = m === 'top';
     lastLive = null; redrawLive(); chip($('cJudge'), '', '—');
     setMsg(m === 'top' ? '계단 위에서 아래를 내려다보며 찍으세요.' : '아래에서 계단 정면을 비추세요. 계단이 화면을 채울수록 판정되는 단이 늘어요.');
   }
