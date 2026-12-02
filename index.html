@@ -218,7 +218,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
     }
   };
   const QS = new URLSearchParams(location.search);   // 시험용: ?threads=2, ?gpu=0
-  worker.postMessage({ type: 'init', threads: +QS.get('threads') || 0, noGpu: QS.get('gpu') === '0' });
+  worker.postMessage({ type: 'init', threads: +QS.get('threads') || 0, noGpu: QS.get('gpu') === '0', dmg: QS.get('dmg') === 'tiles' ? 'tiles' : 'grid' });
 
   // ── 카메라 ─────────────────────────────────────────
   const video = $('video'), ov = $('ov'), box = $('box'), stage = $('stage');
@@ -402,16 +402,14 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
       }
     }
     const dh = dmgHits(out.damage);
-    const dbox = out.damage && out.damage.box ? out.damage.box : [0, 0, W, H];
     if (out.damage && out.damage.poly) {   // 파손을 본 계단 범위 — 얇은 주황 점선
       g.strokeStyle = DMG_COL; g.globalAlpha = 0.55; g.lineWidth = Math.max(1.5, fs / 9); g.setLineDash([fs * 0.35, fs * 0.35]); g.beginPath();
       out.damage.poly.forEach(([px, py], j) => j ? g.lineTo(px * s, py * s) : g.moveTo(px * s, py * s)); g.closePath(); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
     }
-    if (dh.length) {   // 박락 의심 칸(계단 범위를 4×4 로 나눈 칸 중 기준 이상) — 주황 상자
-      const cw = (dbox[2] - dbox[0]) * s / 4, chh = (dbox[3] - dbox[1]) * s / 4; g.lineWidth = Math.max(3, fs / 5); g.strokeStyle = DMG_COL; g.setLineDash([]);
-      for (const { i, p } of dh) { const x0 = dbox[0] * s + (i % 4) * cw, y0 = dbox[1] * s + Math.floor(i / 4) * chh; g.strokeRect(x0 + 3, y0 + 3, cw - 6, chh - 6);
-        const t = `박락? ${p.toFixed(3)}`; g.font = `700 ${fs}px system-ui`; const tw2 = g.measureText(t).width;
-        g.fillStyle = DMG_COL; g.fillRect(x0 + 3, y0 + 3, tw2 + 12, fs * 1.4); g.fillStyle = '#1a0f00'; g.textAlign = 'left'; g.fillText(t, x0 + 9, y0 + 3 + fs * 0.7); }
+    for (const [x, y, bw, bh, p] of dh.slice(0, 8)) {   // 박락 의심 칸(기준 이상) — 주황 상자, 확률 높은 8칸까지
+      const x0 = x * s, y0 = y * s, w = bw * s, h = bh * s; g.lineWidth = Math.max(3, fs / 5); g.strokeStyle = DMG_COL; g.setLineDash([]); g.strokeRect(x0 + 2, y0 + 2, w - 4, h - 4);
+      const t = `박락? ${p.toFixed(3)}`; g.font = `700 ${fs}px system-ui`; const tw2 = g.measureText(t).width;
+      g.fillStyle = DMG_COL; g.fillRect(x0 + 2, y0 + 2, tw2 + 12, fs * 1.4); g.fillStyle = '#1a0f00'; g.textAlign = 'left'; g.fillText(t, x0 + 8, y0 + 2 + fs * 0.7);
     }
     if (opt.bare) return view;
     const fig = document.createElement('div'), cap = document.createElement('div'); fig.className = 'shotbox'; cap.className = 'shotcap';
@@ -429,23 +427,23 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
   }
   // ── 파손(박락, 참고) ──
   const DMG_COL = '#ff9f1c';
-  const dmgHits = d => d && d.grid ? d.grid.map((p, i) => ({ p, i })).filter(o => o.p >= d.thresh && (!d.valid || d.valid[o.i])).sort((a, b) => b.p - a.p) : [];
-  const cellName = (i, whole) => `${whole ? '사진' : '계단'} ${['위쪽', '위에서 2번째', '아래에서 2번째', '아래쪽'][Math.floor(i / 4)]} 줄 ${['왼쪽', '왼쪽에서 2번째', '오른쪽에서 2번째', '오른쪽'][i % 4]}`;
+  const dmgHits = d => d && d.hits ? d.hits : [];
   function dmgLine(d) {
     if (!d) return { text: '파손: 확인 안 함', bad: false };
     if (d.error) return { text: '파손: 확인 못 함 (' + d.error + ')', bad: false };
-    const h = dmgHits(d);
-    return h.length ? { text: `파손(박락) 의심 ${h.length}칸 — ${h.map(o => `${cellName(o.i, d.scope === 'whole')} ${o.p.toFixed(3)}`).join(', ')}`, bad: true }
-      : { text: `파손(박락) 없음 — 가장 높은 칸 ${d.pmax.toFixed(2)} (기준 ${d.thresh})`, bad: false };
+    const h = dmgHits(d), where = d.scope === 'whole' ? '사진 전체' : '계단 범위';
+    return h.length ? { text: `파손(박락) 의심 ${h.length}칸 / ${where} ${d.nTiles}칸 중 — 가장 높은 칸 ${d.pmax.toFixed(3)}`, bad: true }
+      : { text: `파손(박락) 없음 — ${where} ${d.nTiles}칸 중 가장 높은 칸 ${d.pmax.toFixed(2)} (기준 ${d.thresh})`, bad: false };
   }
   function dmgBox(list) {   // list: [[이름, out.damage], …]
     const v = document.createElement('div'); v.className = 'verdict dmg'; const b = document.createElement('b'), sm = document.createElement('small');
-    const hits = list.filter(([, d]) => dmgHits(d).length), ok = list.filter(([, d]) => d && d.grid);
+    const hits = list.filter(([, d]) => dmgHits(d).length), ok = list.filter(([, d]) => d && d.hits);
     b.textContent = hits.length ? `파손(박락) 의심 — ${hits.map(([n]) => n).join(', ')}` : ok.length ? '파손(박락) 없음' : '파손: 확인 못 함';
     b.style.color = hits.length ? DMG_COL : ok.length ? 'var(--ok)' : 'var(--mute)';
     v.append(b);
-    for (const [n, d] of list) { const s = document.createElement('small'); s.textContent = `${n}: ${dmgLine(d).text.replace(/^파손(\(박락\))?:? ?/, '')}` + (d && d.scope === 'whole' ? ' (계단 선을 못 찾아 사진 전체로 봄)' : ''); v.append(s); }
-    sm.textContent = '참고 값입니다 — 종합 판정(이상/정상)에는 넣지 않습니다. 찾은 계단 선으로 정한 계단 범위(주황 점선)만 잘라 4×4 칸으로 나누고, 칸마다 박락 확률이 0.99 이상이면 주황 상자로 표시합니다. 절반 이상이 계단 밖인 칸은 보지 않습니다.';
+    const tilesMode = list.some(([, d]) => d && d.method === 'tiles');
+    for (const [n, d] of list) { const s = document.createElement('small'); s.textContent = `${n}: ${dmgLine(d).text.replace(/^파손(\(박락\))?:? ?/, '')}` + (d && d.scope === 'whole' ? ' (계단 전체 사진이 아니라 사진 전체를 봄)' : ''); v.append(s); }
+    sm.textContent = '참고 값입니다 — 종합 판정(이상/정상)에는 넣지 않습니다. ' + (tilesMode ? '[잘게 쪼개기 시험 모드] 원본 사진을 두 크기의 칸으로 반씩 겹쳐 잘게 쪼개고, 칸마다 확대해서 박락 확률을 봅니다. 계단 범위(주황 점선) 안의 칸만 보고, 0.99 이상인 칸을 주황 상자로 표시합니다.' : '찾은 계단 선으로 정한 계단 범위(주황 점선)만 잘라 4×4 칸으로 나누고, 칸마다 박락 확률이 0.99 이상이면 주황 상자로 표시합니다. 절반 이상이 계단 밖인 칸은 보지 않습니다.');
     v.append(sm); return v;
   }
   const stBadge = st => { const b = document.createElement('span'); b.className = 'st ' + (st === '정상' ? 'ok' : st === '이상' ? 'bad' : 'na'); b.textContent = st; return b; };
@@ -512,7 +510,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
 
   function dmgNotes() {
     const ul = document.createElement('ul'); ul.className = 'notes';
-    ['파손은 학습한 AI(damage_v1, resnet18)로 봅니다. 계산은 PC 릴리즈의 damage.py와 같고(512×512로 늘림 → 128px 4×4칸 → 칸마다 박락 확률), 사진 전체 대신 찾은 계단 선으로 정한 계단 범위만 잘라서 넣는 점이 다릅니다. 벽·난간·바닥만 찍힌 칸에서 박락이 뜨던 오탐을 막으려는 것입니다.',
+    ['파손은 학습한 AI(damage_v1, resnet18)로 봅니다. 기본은 PC 릴리즈의 damage.py와 같은 계산(512×512로 늘림 → 128px 4×4칸 → 칸마다 박락 확률)을 찾은 계단 범위에만 합니다. 주소 끝에 ?dmg=tiles 를 붙이면 원본 사진을 긴 변의 1/16·1/10 크기 칸으로 반씩 겹쳐 잘게 쪼개 확대해서 보는 시험 모드가 됩니다(정상 계단 오탐이 늘어 기본으로는 안 씀).',
      '기준 0.99는 가상 사진으로 정한 값이라 실제 사진에서는 오탐이 있을 수 있습니다(사진 전체로 볼 때 줄자 1.5층 정면의 벽 칸 0.995). 그래서 종합 판정에는 넣지 않고 참고로만 보여 줍니다.'].forEach(x => { const li = document.createElement('li'); li.textContent = x; ul.append(li); });
     return ul;
   }
