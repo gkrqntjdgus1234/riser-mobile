@@ -9,7 +9,7 @@
 <style>
 /* 카메라 앱 구성: 위 상태줄 · 가운데 카메라 화면 · 아래 셔터. 결과는 아래에서 올라오는 시트 */
 :root {
-  --bg: #0f1417; --panel: #182026; --line: #2a353d; --fg: #e8eef1; --mute: #93a3ad;
+  --bg: #0f1417; --panel: #182026; --line: #2a353d; --fg: #e8eef1; --mute: #93a3ad; --na: #c084fc;
   --nose: #3d9bff; --base: #2fd17f; --strip: rgba(255,255,255,.10);
   --ok: #2fd17f; --warn: #ffb02e; --bad: #ff5a4f;
   --sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
@@ -94,7 +94,7 @@ td:first-child, th:first-child { text-align: left; white-space: nowrap; }
 .cell.hi, .cell.lo { background: color-mix(in srgb, var(--bad) 22%, transparent); }
 .cell.hi b, .cell.lo b, .cell.hi small:last-child, .cell.lo small:last-child { color: var(--bad); }
 .cell.ok small:last-child { color: var(--ok); }
-.cell.na b { color: var(--mute); font-weight: 400; font-size: 12px; }
+.cell.na b { color: var(--na); font-weight: 400; font-size: 12px; }
 .verdict.next .go { align-self: flex-start; margin-top: 6px; background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
 .adj { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--line); }
 .adj small { color: var(--mute); font-size: 12.5px; }
@@ -120,7 +120,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
 .st { display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .st.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .st.bad { background: color-mix(in srgb, var(--bad) 24%, transparent); color: var(--bad); }
-.st.na { background: color-mix(in srgb, var(--mute) 16%, transparent); color: var(--mute); font-weight: 500; }
+.st.na { background: color-mix(in srgb, var(--na) 18%, transparent); color: var(--na); font-weight: 500; }
 .cell.ref b { color: var(--mute); font-weight: 500; }
 .mini.ref { color: var(--mute); background: color-mix(in srgb, var(--mute) 10%, transparent); }
 .tag { font-size: 11px; color: var(--mute); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; margin-left: 6px; font-weight: 500; }
@@ -133,6 +133,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
 .shotbox { display: flex; flex-direction: column; gap: 6px; }
 .shotcap { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--mute); }
 .shotcap .ln { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.shotcap .ln.dash { background: repeating-linear-gradient(90deg, var(--na) 0 5px, transparent 5px 8px) !important; }
 .notes { font-size: 12.5px; color: var(--mute); line-height: 1.6; margin: 0; padding-left: 18px; }
 </style>
 </head>
@@ -187,7 +188,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
   const $ = id => document.getElementById(id);
   const LIM = 0.09, STD = 160, LIM_T = 0.07, STD_T = 280, MAX_SIDE = 4032;
   const POS = [['L', '왼', .15], ['C', '가운데', .5], ['R', '오', .85]];
-  const COL = { '정상': '#2fd17f', '이상': '#ff5a4f', '확인 안 됨': '#9aa7b0' };
+  const COL = { '정상': '#2fd17f', '이상': '#ff5a4f', '확인 안 됨': '#c084fc' };
   const yat = (l, x) => l[1] + (l[3] - l[1]) * (x - l[0]) / ((l[2] - l[0]) || 1);   // l = [x0, y0, x1, y1]
   const keysOf = o => Object.keys(o || {}).map(Number).sort((a, b) => a - b);
   let MODE = 'front', ready = false, EP = '';
@@ -383,7 +384,7 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
     for (const l of out.innerLines || []) { g.beginPath(); g.moveTo(l[0] * s, l[1] * s); g.lineTo(l[2] * s, l[3] * s); g.stroke(); }
     for (const k of keysOf(out.noses)) {
       const l = out.noses[k], st = out.steps ? out.steps[k] : null, col = st ? COL[st] : '#3d9bff';
-      g.strokeStyle = col; g.lineWidth = Math.max(3, fs / 5); g.beginPath(); g.moveTo(l[0] * s, l[1] * s); g.lineTo(l[2] * s, l[3] * s); g.stroke();
+      g.strokeStyle = col; g.lineWidth = Math.max(3, fs / 5); g.setLineDash(st === '확인 안 됨' ? [fs * 0.7, fs * 0.45] : []); g.beginPath(); g.moveTo(l[0] * s, l[1] * s); g.lineTo(l[2] * s, l[3] * s); g.stroke(); g.setLineDash([]);
       const label = opt.label(k), y = l[1] * s;
       g.font = `600 ${fs}px system-ui`; const tw = g.measureText(label).width;
       g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect(Math.max(2, l[0] * s - tw - 12), y - fs * 0.62, tw + 8, fs * 1.24);
@@ -393,13 +394,13 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
         const xx = b[0] + (kind === 't' ? 1 - t : t) * (b[1] - b[0]), yy = yat(l, xx) + cc.rfrac * H * 0.5, txt = `${cc.pct >= 0 ? '+' : ''}${(cc.pct * 100).toFixed(0)}%`;
         g.font = `600 ${Math.round(fs * 0.85)}px system-ui`; const w2 = g.measureText(txt).width;
         g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(xx * s - w2 / 2 - 4, yy * s - fs * 0.5, w2 + 8, fs);
-        g.fillStyle = !cc.ok ? '#9aa7b0' : Math.abs(cc.pct) >= lim ? '#ff5a4f' : '#fff'; g.textAlign = 'center'; g.fillText(txt, xx * s, yy * s);
+        g.fillStyle = !cc.ok ? '#c084fc' : Math.abs(cc.pct) >= lim ? '#ff5a4f' : '#fff'; g.textAlign = 'center'; g.fillText(txt, xx * s, yy * s);
       }
     }
     if (opt.bare) return view;
     const fig = document.createElement('div'), cap = document.createElement('div'); fig.className = 'shotbox'; cap.className = 'shotcap';
-    cap.innerHTML = kind === 'h' ? '<span><i class="ln" style="background:#2fd17f"></i>앞 모서리 (색 = 판정)</span><span><i class="ln" style="background:#5ad1ff"></i>안쪽 모서리 (챌판 아래)</span><span>숫자 = 챌판 높이 %</span>'
-      : '<span><i class="ln" style="background:#2fd17f"></i>앞 모서리 (색 = 판정)</span><span>두 앞 모서리 사이 = 디딤판</span><span>숫자 = 디딤폭 %</span>';
+    cap.innerHTML = kind === 'h' ? '<span>앞 모서리:</span><span><i class="ln" style="background:#2fd17f"></i>정상</span><span><i class="ln" style="background:#ff5a4f"></i>이상</span><span><i class="ln dash"></i>확인 안 됨</span><span><i class="ln" style="background:#5ad1ff"></i>안쪽 모서리 (챌판 아래)</span><span>숫자 = 챌판 높이 % (보라 = 판정 안 한 값)</span>'
+      : '<span>앞 모서리:</span><span><i class="ln" style="background:#2fd17f"></i>정상</span><span><i class="ln" style="background:#ff5a4f"></i>이상</span><span><i class="ln dash"></i>확인 안 됨</span><span>두 앞 모서리 사이 = 디딤판</span><span>숫자 = 디딤폭 % (보라 = 판정 안 한 값)</span>';
     fig.append(view, cap); return fig;
   }
   function metaLine(sh) {
@@ -418,16 +419,31 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
       cell.classList.add(!c.ok ? 'na' : Math.abs(c.pct) >= KIND[kind].lim ? 'hi' : 'ok'); }
     cell.append(b); if (sm.textContent) cell.append(sm); return cell;
   }
-  function verdict(out, kind, lab) {
+  // 이어진 단 번호를 묶어 '2~9단' / '위2~위5' 로
+  function runsText(keys, kind) {
+    const n = keys.map(Number).sort((a, b) => a - b), rs = [];
+    for (const x of n) { const r = rs[rs.length - 1]; if (r && x === r[1] + 1) r[1] = x; else rs.push([x, x]); }
+    const one = v => kind === 'h' ? `${v}` : `위${v}`;
+    return rs.map(([a, b]) => a === b ? one(a) : `${one(a)}~${one(b)}`).join(', ') + (kind === 'h' ? '단' : '');
+  }
+  function verdict(out, kind, lab, H) {
     const v = document.createElement('div'), K = KIND[kind]; v.className = 'verdict';
     const ks = keysOf(out.steps), bad = ks.filter(k => out.steps[k] === '이상'), ok = ks.filter(k => out.steps[k] === '정상'), na = ks.filter(k => out.steps[k] === '확인 안 됨');
-    const b = document.createElement('b'), s1 = document.createElement('small'), s2 = document.createElement('small');
+    const b = document.createElement('b'), s0 = document.createElement('small'), s1 = document.createElement('small'), s2 = document.createElement('small');
     if (!ks.length) { b.textContent = '계단 앞 모서리를 찾지 못했습니다'; b.style.color = 'var(--bad)'; s1.textContent = '앞 모서리가 4개 이상 보이게, 계단이 화면을 채우게 다시 찍어 보세요.'; v.append(b, s1); return v; }
-    b.textContent = bad.length ? `${K.name} 이상 ${bad.length}곳: ${bad.map(lab).join(', ')}` : ok.length ? `${K.name} 판정한 ${ok.length}곳 모두 정상` : `${K.name}: 판정할 수 있는 곳이 없음`;
-    b.style.color = bad.length ? 'var(--bad)' : ok.length ? 'var(--ok)' : 'var(--mute)';
-    s1.textContent = `판정 ${ok.length + bad.length}곳` + (na.length ? `, 확인 안 됨 ${na.length}곳 — 사진에 작게 찍혔거나 잴 선이 없음. ${kind === 'h' ? '위쪽 단은 한 칸 더 올라가서 찍으세요.' : '계단 바로 위에서 가까운 디딤판 4~5단이 크게 나오게 찍으세요.'}` : '');
+    const nJ = ok.length + bad.length;
+    b.textContent = bad.length ? `${K.name} 이상 ${bad.length}곳: ${bad.map(lab).join(', ')}` : nJ ? `${K.name} 판정 ${nJ}곳 ${nJ > 1 ? '모두 ' : ''}정상` : `${K.name}: 판정할 수 있는 곳이 없음`;
+    b.style.color = bad.length ? 'var(--bad)' : nJ ? 'var(--ok)' : 'var(--mute)';
+    s0.textContent = `앞 모서리 ${ks.length}${kind === 'h' ? '단' : '개'} 찾음 → 판정 ${nJ}곳, 확인 안 됨 ${na.length}곳`;
+    // 확인 안 됨 이유: 값은 있는데 작게 찍힘 / 짝이 되는 선이 없어 잴 수 없음
+    const hasCell = k => POS.some(([p]) => out.cells && out.cells[`${k}${p}`]);
+    const small = na.filter(hasCell), nopair = na.filter(k => !hasCell(k)), px = H ? `(${Math.round(0.03 * H)}px)` : '';
+    const why = [];
+    if (small.length) why.push(`${runsText(small, kind)}: ${kind === 'h' ? '챌판' : '디딤판 띠'}이 사진 높이의 3%${px}보다 작게 찍힘`);
+    if (nopair.length) why.push(`${runsText(nopair, kind)}: ${kind === 'h' ? '아래 안쪽 모서리를 못 찾아 잴 수 없음' : '이웃 앞 모서리가 없어 잴 수 없음'}`);
+    if (why.length) s1.textContent = why.join(' · ') + ` — ${kind === 'h' ? '계단에 한두 걸음 다가가 1단이 화면 맨 아래에 오게 찍으면 더 많이 판정돼요.' : '계단 바로 위에서 가까운 디딤판 4~5단이 크게 나오게 찍으세요.'}`;
     s2.textContent = `같은 계단의 다른 단으로 맞춘 원근 예측 대비 %입니다. ±${Math.round(K.lim * 100)}% 이상이면 이상 (${kind === 'h' ? '단높이 160mm' : '디딤폭 280mm'}면 약 ${Math.round(K.lim * K.std)}mm).`;
-    v.append(b, s1, s2); return v;
+    v.append(b, s0); if (why.length) v.append(s1); v.append(s2); return v;
   }
   function tableSteps(out, kind, lab, desc) {
     const tw = document.createElement('div'); tw.className = 'tbl-wrap'; const t = document.createElement('table'), hr = document.createElement('tr');
@@ -464,10 +480,10 @@ details > div { display: flex; flex-direction: column; gap: 14px; margin-top: 10
     if (shots.front && shots.top) { $('sheetTitle').textContent = '종합 결과 (① + ②)'; renderCombined(body); return; }
     if (mode === 'front') {
       $('sheetTitle').textContent = '① 단높이 판정';
-      body.append(verdict(sh.out, 'h', k => `${k}단`), drawShot(sh, { label: k => `${k}단` }), metaLine(sh), tableSteps(sh.out, 'h', k => `${k}단`, true), nextBox('top'), notes('h', sh.out));
+      body.append(verdict(sh.out, 'h', k => `${k}단`, sh.H), drawShot(sh, { label: k => `${k}단` }), metaLine(sh), tableSteps(sh.out, 'h', k => `${k}단`, true), nextBox('top'), notes('h', sh.out));
     } else {
       $('sheetTitle').textContent = '② 디딤폭 판정';
-      body.append(verdict(sh.out, 't', k => `위${k}`), drawShot(sh, { label: k => `위${k}` }), metaLine(sh), tableSteps(sh.out, 't', k => `위${k}`, false), nextBox('front'), notes('t'));
+      body.append(verdict(sh.out, 't', k => `위${k}`, sh.H), drawShot(sh, { label: k => `위${k}` }), metaLine(sh), tableSteps(sh.out, 't', k => `위${k}`, false), nextBox('front'), notes('t'));
     }
   }
   function nextBox(other) {
