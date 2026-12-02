@@ -14,14 +14,14 @@ const sum = a => { let s = 0; for (const v of a) s += v; return s; };
 // ── PIL Image.resize(LANCZOS) 와 같은 계산 (8비트 고정소수점, 가로 먼저 → 세로) ──
 const PREC = 22;
 function lanczos(x) { if (-3 <= x && x < 3) { const s = v => v === 0 ? 1 : Math.sin(Math.PI * v) / (Math.PI * v); return s(x) * s(x / 3); } return 0; }
-function coeffs(inSize, outSize) {
-  const scale = inSize / outSize, fs = Math.max(1, scale), support = 3 * fs, ss = 1 / fs, list = [];
+function coeffs(inSize, outSize, filt = lanczos, sup = 3) {
+  const scale = inSize / outSize, fs = Math.max(1, scale), support = sup * fs, ss = 1 / fs, list = [];
   for (let xx = 0; xx < outSize; xx++) {
     const center = (xx + 0.5) * scale;
     let xmin = Math.trunc(center - support + 0.5); if (xmin < 0) xmin = 0;
     let xmax = Math.trunc(center + support + 0.5); if (xmax > inSize) xmax = inSize; xmax -= xmin;
     const k = new Float64Array(xmax); let ww = 0;
-    for (let x = 0; x < xmax; x++) { const w = lanczos((x + xmin - center + 0.5) * ss); k[x] = w; ww += w; }
+    for (let x = 0; x < xmax; x++) { const w = filt((x + xmin - center + 0.5) * ss); k[x] = w; ww += w; }
     const ki = new Int32Array(xmax);
     for (let x = 0; x < xmax; x++) { const v = ww !== 0 ? k[x] / ww : k[x]; ki[x] = v < 0 ? Math.trunc(-0.5 + v * (1 << PREC)) : Math.trunc(0.5 + v * (1 << PREC)); }
     list.push([xmin, ki]);
@@ -30,24 +30,28 @@ function coeffs(inSize, outSize) {
 }
 const clip8 = v => v >= (1 << PREC) * 256 ? 255 : v <= 0 ? 0 : Math.floor(v / (1 << PREC));
 // src: RGBA(4) 또는 RGB(3) 바이트, 결과: RGB 바이트
-function resizeLanczos(src, W, H, ch, w, h) {
+function resizeLanczos(src, W, H, ch, w, h, filt = lanczos, sup = 3) {
   const half = 1 << (PREC - 1);
   let tmp, tw = W;
   if (w !== W) {
-    const cx = coeffs(W, w); tmp = new Uint8Array(w * H * 3); tw = w;
+    const cx = coeffs(W, w, filt, sup); tmp = new Uint8Array(w * H * 3); tw = w;
     for (let y = 0; y < H; y++) { const ro = y * W * ch, wo = y * w * 3;
       for (let x = 0; x < w; x++) { const [xmin, k] = cx[x]; let r = half, g = half, b = half;
         for (let i = 0, p = ro + xmin * ch; i < k.length; i++, p += ch) { const c = k[i]; r += src[p] * c; g += src[p + 1] * c; b += src[p + 2] * c; }
         tmp[wo + x * 3] = clip8(r); tmp[wo + x * 3 + 1] = clip8(g); tmp[wo + x * 3 + 2] = clip8(b); } }
   } else { tmp = new Uint8Array(W * H * 3); for (let i = 0, j = 0; i < W * H; i++, j += ch) { tmp[i * 3] = src[j]; tmp[i * 3 + 1] = src[j + 1]; tmp[i * 3 + 2] = src[j + 2]; } }
   if (h === H) return tmp;
-  const cy = coeffs(H, h), out = new Uint8Array(w * h * 3);
+  const cy = coeffs(H, h, filt, sup), out = new Uint8Array(w * h * 3);
   for (let y = 0; y < h; y++) { const [ymin, k] = cy[y];
     for (let x = 0; x < w; x++) { let r = half, g = half, b = half;
       for (let i = 0; i < k.length; i++) { const p = ((ymin + i) * tw + x) * 3, c = k[i]; r += tmp[p] * c; g += tmp[p + 1] * c; b += tmp[p + 2] * c; }
       const o = (y * w + x) * 3; out[o] = clip8(r); out[o + 1] = clip8(g); out[o + 2] = clip8(b); } }
   return out;
 }
+
+// PIL Image.resize(BILINEAR) — 같은 계산에 삼각 필터(지지 1). 파손 판정(damage.py)의 512×512 늘리기에 씀
+const triangle = x => { x = Math.abs(x); return x < 1 ? 1 - x : 0; };
+const resizeBilinear = (src, W, H, ch, w, h) => resizeLanczos(src, W, H, ch, w, h, triangle, 1);
 
 // ── cnnx.tiled: 긴 변 T 로 줄여 512 조각(겹침 128) 추론, 겹친 곳 가중 평균 ──
 // run512(Float32Array 3·512·512) → Float32Array 2·512·512 (logit)
@@ -441,5 +445,5 @@ function runTop(dets, W, H, { pos = POS, k = 2, lim = LIM_TOP, minG = MIN_G, amp
   return { noses, cells, steps, borders: borders(noses) };
 }
 
-G.RiserV3 = { VERSION: '3.1', SIZES, LIM, MIN_R, LIM_TOP, MIN_G, POS, STD_RISER_MM, STD_TREAD_MM, median, pyRound, resizeLanczos, tiled, tileCount, linesFromProb, linesOfMap, staircase, detect, consensus, numberSteps, borders, perspDev, measureOne, run, runTop, yat, seg };
+G.RiserV3 = { VERSION: '3.1', SIZES, LIM, MIN_R, LIM_TOP, MIN_G, POS, STD_RISER_MM, STD_TREAD_MM, median, pyRound, resizeLanczos, resizeBilinear, tiled, tileCount, linesFromProb, linesOfMap, staircase, detect, consensus, numberSteps, borders, perspDev, measureOne, run, runTop, yat, seg };
 })(typeof self !== 'undefined' ? self : globalThis);

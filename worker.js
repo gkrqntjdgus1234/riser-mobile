@@ -1,10 +1,11 @@
-// Riser 모바일 — AI 계산 워커. line_cnn v3 (ONNX) + riser_v3.js (판정 v3.1)
+// Riser 모바일 — AI 계산 워커. line_cnn v3 (ONNX) + riser_v3.js (판정 v3.1) + damage_v1 (파손, 참고)
 // 계산 장치: WebGPU 가 되고, CPU 계산과 결과가 같으면(시험 입력으로 확인) GPU, 아니면 CPU(wasm, 가능하면 여러 스레드)
 self.importScripts('ort/ort.webgpu.min.js', 'riser_v3.js');
 const R = self.RiserV3, base = new URL('./', self.location.href).href;
 ort.env.wasm.wasmPaths = base + 'ort/';
 let threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (self.navigator.hardwareConcurrency || 2) - 1)) : 1;   // 여러 스레드는 교차 출처 격리(coi-serviceworker)일 때만
 let cpu = null, gpu = null, useGpu = false, gpuDiff = null, queue = Promise.resolve();
+let dmg = null, dmgP = null, dmgErr = null;
 const post = (m, t) => self.postMessage(m, t || []);
 
 function run512With(sess) {
@@ -34,6 +35,33 @@ async function init(m) {
     } catch (e) { gpu = null; useGpu = false; }
   }
   post({ type: 'ready', ep: useGpu ? 'GPU' : 'CPU', threads, gpuDiff });
+  dmgP = loadDamage();   // 선 찾기가 준비된 뒤 파손 모델을 뒤에서 받음 (기다리지 않음)
+}
+
+// ── 파손(박락) — riser/damage.py 와 같은 계산 ──
+// 사진 전체를 512×512 로 늘림(PIL BILINEAR, 비율 무시) → 128px 4×4 = 16칸 → resnet18 → 박락 확률, 가장 높은 칸 ≥ 0.99 면 박락
+// 입력 float32 [16,3,128,128] (0~1 → ImageNet 평균·표준편차), 출력 logits [16,2] (0 = 정상, 1 = 박락). 항상 CPU 로 계산 (PC 와 같은 숫자)
+const D_MEAN = [0.485, 0.456, 0.406], D_STD = [0.229, 0.224, 0.225], D_TH = 0.99;
+async function loadDamage() {
+  try {
+    const res = await fetch(base + 'model/damage_v1.onnx');
+    if (!res.ok) throw new Error('파손 모델 파일을 받지 못했습니다 (' + res.status + ')');
+    const total = +res.headers.get('content-length') || 44700649, rd = res.body.getReader(), parts = []; let got = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; post({ type: 'dload', got, total }); }
+    const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+    dmg = await ort.InferenceSession.create(buf, { executionProviders: ['wasm'] });
+    post({ type: 'dready' });
+  } catch (e) { dmgErr = String(e && e.message || e); post({ type: 'dfail', message: dmgErr }); }
+}
+async function judgeDamage(src, W, H) {
+  const im = R.resizeBilinear(src, W, H, 4, 512, 512), T = 128, x = new Float32Array(16 * 3 * T * T);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) { const t = r * 4 + c;
+    for (let ch = 0; ch < 3; ch++) for (let yy = 0; yy < T; yy++) for (let xx = 0; xx < T; xx++)
+      x[((t * 3 + ch) * T + yy) * T + xx] = (im[((r * T + yy) * 512 + c * T + xx) * 3 + ch] / 255 - D_MEAN[ch]) / D_STD[ch]; }
+  const o = await dmg.run({ [dmg.inputNames[0]]: new ort.Tensor('float32', x, [16, 3, T, T]) }), lg = o[dmg.outputNames[0]].data, grid = [];
+  for (let t = 0; t < 16; t++) { const a = lg[2 * t], b = lg[2 * t + 1], m = Math.max(a, b); grid.push(Math.exp(b - m) / (Math.exp(a - m) + Math.exp(b - m))); }
+  const pmax = Math.max(...grid);
+  return { grid, pmax, thresh: D_TH, label: pmax >= D_TH ? '박락' : '없음', model: 'damage_v1' };
 }
 
 self.onmessage = async e => {
@@ -65,6 +93,12 @@ self.onmessage = async e => {
         out.noses = Object.fromEntries(Object.entries(f.noses).map(([s, l]) => [s, pack(l)])); out.cells = f.cells; out.steps = f.steps; out.borders = f.borders; out.floorDropped = !!f.floorDropped; out.version = R.VERSION;
         out.innerLines = m.mode === 'top' ? [] : R.consensus(dets, H, 1).map(pack);   // 안쪽 모서리(챌판 아래) — 결과 그림에 같이 그림
         out.inner = {}; for (const T of R.SIZES) out.inner[T] = dets[T].filter(l => l.c === 1).length;
+        // 파손: 같은 사진(측정 범위)으로. 모델을 아직 받는 중이면 기다림
+        try {
+          if (!dmg && dmgP) { post({ type: 'stage', id: m.id, text: '파손 AI 받는 중… (처음 한 번만)' }); await dmgP; }
+          if (dmg) { post({ type: 'stage', id: m.id, text: '파손(박락) 확인 중' }); const td = performance.now(); out.damage = await judgeDamage(src, W, H); out.damage.ms = performance.now() - td; }
+          else out.damage = { error: dmgErr || '파손 모델이 없습니다' };
+        } catch (e) { out.damage = { error: String(e && e.message || e) }; }
         out.ms = performance.now() - t0; return out;
       });
       return post(r);
