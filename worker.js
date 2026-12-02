@@ -53,15 +53,47 @@ async function loadDamage() {
     post({ type: 'dready' });
   } catch (e) { dmgErr = String(e && e.message || e); post({ type: 'dfail', message: dmgErr }); }
 }
-async function judgeDamage(src, W, H) {
-  const im = R.resizeBilinear(src, W, H, 4, 512, 512), T = 128, x = new Float32Array(16 * 3 * T * T);
+// 계단 범위: 찾은 앞 모서리(+ 안쪽 모서리) 끝점들의 볼록 껍질. 앞 모서리 3개 이상이 사진 높이의 20% 이상에 걸쳐 있을 때만(계단 전체가 찍힌 사진). 위로 단 간격의 절반, 아래로 1/4 만큼 넓힘 (맨 위·아래 단 모서리까지 들어오게)
+function hull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (p.length < 3) return p;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.slice().reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+const inPoly = (poly, x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+function stairRegion(noses, inner, W, H) {
+  const ns = Object.values(noses); if (ns.length < 3) return null;
+  const mids = ns.map(l => (l[1] + l[3]) / 2).sort((a, b) => a - b), gaps = [];
+  if (mids[mids.length - 1] - mids[0] < 0.2 * H) return null;   // 모서리가 한데 몰려 있으면(근접 사진, 띠 무늬) 계단 전체 사진이 아님 → 사진 전체로 봄
+  for (let i = 1; i < mids.length; i++) gaps.push(mids[i] - mids[i - 1]);
+  const g = R.median(gaps), pts = [];
+  for (const l of ns.concat(inner || [])) for (const [x, y] of [[l[0], l[1]], [l[2], l[3]]]) { pts.push([x, y - 0.5 * g], [x, y + 0.25 * g]); }
+  const poly = hull(pts.map(([x, y]) => [Math.min(W, Math.max(0, x)), Math.min(H, Math.max(0, y))]));
+  const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]), box = [Math.floor(Math.min(...xs)), Math.floor(Math.min(...ys)), Math.ceil(Math.max(...xs)), Math.ceil(Math.max(...ys))];
+  if (box[2] - box[0] < 64 || box[3] - box[1] < 64) return null;
+  return { poly, box };
+}
+// 계단 범위(사각형)만 잘라 damage.py 와 같은 계산(512×512 로 늘림 → 4×4 칸 → 칸마다 박락 확률).
+// 칸의 절반 이상이 계단 껍질 밖이면 그 칸은 판정에서 뺌 (벽·난간·바닥만 찍힌 칸)
+async function judgeDamage(src, W, H, noses, inner) {
+  // 계단 선을 못 찾으면(모서리 근접 사진 등) damage.py 처럼 사진 전체로 봄
+  const reg = stairRegion(noses, inner, W, H) || { box: [0, 0, W, H], poly: null };
+  const [bx0, by0, bx1, by1] = reg.box, cw = bx1 - bx0, ch = by1 - by0, crop = new Uint8ClampedArray(cw * ch * 4);
+  for (let y = 0; y < ch; y++) crop.set(src.subarray(((by0 + y) * W + bx0) * 4, ((by0 + y) * W + bx1) * 4), y * cw * 4);
+  const im = R.resizeBilinear(crop, cw, ch, 4, 512, 512), T = 128, x = new Float32Array(16 * 3 * T * T);
   for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) { const t = r * 4 + c;
-    for (let ch = 0; ch < 3; ch++) for (let yy = 0; yy < T; yy++) for (let xx = 0; xx < T; xx++)
-      x[((t * 3 + ch) * T + yy) * T + xx] = (im[((r * T + yy) * 512 + c * T + xx) * 3 + ch] / 255 - D_MEAN[ch]) / D_STD[ch]; }
-  const o = await dmg.run({ [dmg.inputNames[0]]: new ort.Tensor('float32', x, [16, 3, T, T]) }), lg = o[dmg.outputNames[0]].data, grid = [];
-  for (let t = 0; t < 16; t++) { const a = lg[2 * t], b = lg[2 * t + 1], m = Math.max(a, b); grid.push(Math.exp(b - m) / (Math.exp(a - m) + Math.exp(b - m))); }
-  const pmax = Math.max(...grid);
-  return { grid, pmax, thresh: D_TH, label: pmax >= D_TH ? '박락' : '없음', model: 'damage_v1' };
+    for (let k = 0; k < 3; k++) for (let yy = 0; yy < T; yy++) for (let xx = 0; xx < T; xx++)
+      x[((t * 3 + k) * T + yy) * T + xx] = (im[((r * T + yy) * 512 + c * T + xx) * 3 + k] / 255 - D_MEAN[k]) / D_STD[k]; }
+  const o = await dmg.run({ [dmg.inputNames[0]]: new ort.Tensor('float32', x, [16, 3, T, T]) }), lg = o[dmg.outputNames[0]].data, grid = [], valid = [];
+  for (let t = 0; t < 16; t++) {
+    const a = lg[2 * t], b = lg[2 * t + 1], m = Math.max(a, b); grid.push(Math.exp(b - m) / (Math.exp(a - m) + Math.exp(b - m)));
+    let inside = 0; const r = Math.floor(t / 4), c = t % 4;
+    if (reg.poly) for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) if (inPoly(reg.poly, bx0 + (c + (j + 0.5) / 8) * cw / 4, by0 + (r + (i + 0.5) / 8) * ch / 4)) inside++;
+    valid.push(!reg.poly || inside >= 32);
+  }
+  const vp = grid.filter((p, i) => valid[i]), pmax = vp.length ? Math.max(...vp) : 0;
+  return { grid, valid, box: reg.box, poly: reg.poly, pmax, thresh: D_TH, label: pmax >= D_TH ? '박락' : '없음', model: 'damage_v1', scope: reg.poly ? 'stairs' : 'whole' };
 }
 
 self.onmessage = async e => {
@@ -96,7 +128,7 @@ self.onmessage = async e => {
         // 파손: 같은 사진(측정 범위)으로. 모델을 아직 받는 중이면 기다림
         try {
           if (!dmg && dmgP) { post({ type: 'stage', id: m.id, text: '파손 AI 받는 중… (처음 한 번만)' }); await dmgP; }
-          if (dmg) { post({ type: 'stage', id: m.id, text: '파손(박락) 확인 중' }); const td = performance.now(); out.damage = await judgeDamage(src, W, H); out.damage.ms = performance.now() - td; }
+          if (dmg) { post({ type: 'stage', id: m.id, text: '파손(박락) 확인 중' }); const td = performance.now(); out.damage = await judgeDamage(src, W, H, out.noses, out.innerLines); out.damage.ms = performance.now() - td; }
           else out.damage = { error: dmgErr || '파손 모델이 없습니다' };
         } catch (e) { out.damage = { error: String(e && e.message || e) }; }
         out.ms = performance.now() - t0; return out;
